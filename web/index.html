@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10140f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>スピードゲート</title>
+<style>
+  :root {
+    --bg: #10140f;
+    --raise: #182017;
+    --line: #314033;
+    --ink: #f4f7f0;
+    --muted: #a8b4a4;
+    --lime: #d6ff3c;
+    --lime-ink: #16200a;
+    --amber: #ffc14a;
+    --red: #ff5d45;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+  [hidden] { display: none !important; }
+  button { font-family: inherit; touch-action: manipulation; }
+  button:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+  button:disabled { cursor: default; }
+  .go:disabled { opacity: 0.72; }
+  .modes button:disabled:not([aria-pressed="true"]) { color: #c5d0c0; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  main {
+    width: min(32rem, 100%);
+    margin: 0 auto;
+    padding: 1rem 1rem 2.2rem;
+  }
+  .ribbon {
+    margin: 0 0 0.8rem;
+    color: var(--lime-ink);
+    background: var(--lime);
+    border-radius: 999px;
+    text-align: center;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 0.35rem 0.7rem;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .brand { display: flex; align-items: center; gap: 0.7rem; }
+  .gate {
+    width: 1.55rem;
+    height: 1.45rem;
+    border: 2px solid var(--lime);
+    border-bottom: 0;
+    position: relative;
+    flex: none;
+  }
+  .gate::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: -0.45rem;
+    border-left: 2px dashed var(--lime);
+  }
+  .eyebrow {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.68rem;
+    letter-spacing: 0.16em;
+  }
+  h1 { margin: 0; font-size: 1.2rem; font-weight: 750; letter-spacing: 0.02em; }
+  .sensor {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.35rem 0.7rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+  .dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: #8ea86a;
+  }
+  .sensor.on { color: var(--amber); border-color: #6a5424; }
+  .sensor.on .dot { background: var(--amber); }
+  .clock {
+    margin: 1rem 0 0.95rem;
+    padding: 1rem 0.8rem 0.95rem;
+    min-height: 16.25rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--lime);
+    border-radius: 1.2rem;
+    text-align: center;
+  }
+  .clock[data-phase="countdown"],
+  .clock[data-phase="armed"] { border-top-color: var(--amber); }
+  .clock[data-reason="foul"] { border-top-color: var(--red); }
+  .clock[data-reason="timeout"] { border-top-color: var(--amber); }
+  .status {
+    margin: 0;
+    min-height: 1.2rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+  }
+  .live {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.35rem;
+    border-radius: 50%;
+    background: var(--red);
+    vertical-align: 0.05rem;
+    animation: pulse 1.2s ease-out infinite;
+  }
+  @keyframes pulse {
+    70% { box-shadow: 0 0 0 7px rgba(255, 93, 69, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 93, 69, 0); }
+  }
+  .time {
+    margin: 0.15rem 0 0;
+    font-family: "SFMono-Regular", "Roboto Mono", ui-monospace, monospace;
+    font-size: clamp(3.4rem, 18vw, 6.8rem);
+    font-weight: 680;
+    letter-spacing: -0.045em;
+    line-height: 0.92;
+    font-variant-numeric: tabular-nums;
+  }
+  .time[data-fit="text"] {
+    font-family: inherit;
+    font-size: clamp(2.3rem, 12vw, 3.5rem);
+    letter-spacing: 0.08em;
+    font-weight: 750;
+  }
+  .clock[data-phase="running"] .time,
+  .clock[data-phase="finished"][data-reason="passage"] .time { color: var(--lime); }
+  .clock[data-phase="countdown"] .time,
+  .clock[data-phase="armed"] .time,
+  .clock[data-reason="timeout"] .time { color: var(--amber); }
+  .clock[data-reason="foul"] .time { color: var(--red); }
+  .unit {
+    margin: 0.15rem 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    letter-spacing: 0.22em;
+  }
+  .hint {
+    margin: 0.7rem 0 0;
+    min-height: 2.9em;
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.2rem;
+    padding: 0.22rem;
+    background: #0c0f0c;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+  }
+  .modes button {
+    min-height: 3rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.95rem;
+    font-weight: 750;
+  }
+  .modes button[aria-pressed="true"] {
+    background: var(--lime);
+    color: var(--lime-ink);
+  }
+  .actions { display: grid; gap: 0.6rem; margin-top: 0.85rem; }
+  .go {
+    min-height: 4rem;
+    border: 0;
+    border-radius: 1rem;
+    background: var(--lime);
+    color: var(--lime-ink);
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+  }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .row button {
+    min-height: 3.25rem;
+    border-radius: 0.9rem;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    padding: 0.35rem 0.45rem;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .row button.danger {
+    background: #3a1814;
+    border-color: #7a3328;
+    color: #ffd4cc;
+  }
+  .list { margin-top: 1.45rem; }
+  .listHead {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  h2 { margin: 0; font-size: 0.95rem; letter-spacing: 0.08em; }
+  #countLabel { color: var(--muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+  ol { list-style: none; margin: 0.35rem 0 0; padding: 0; }
+  .rec {
+    display: grid;
+    grid-template-columns: 3rem 1fr auto;
+    gap: 0.55rem;
+    align-items: baseline;
+    padding: 0.78rem 0.15rem 0.78rem 0.7rem;
+    border-top: 1px solid var(--line);
+    box-shadow: inset 3px 0 0 transparent;
+  }
+  .rec.latest { box-shadow: inset 3px 0 0 var(--lime); }
+  .id { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+  .mode { font-weight: 700; }
+  .best {
+    margin-left: 0.35rem;
+    color: var(--lime-ink);
+    background: var(--lime);
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 0.08rem 0.38rem;
+    vertical-align: 0.1rem;
+  }
+  .t {
+    font-family: "SFMono-Regular", "Roboto Mono", ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.05rem;
+  }
+  .rec.foul .t { color: var(--red); }
+  .empty { color: var(--muted); line-height: 1.5; text-wrap: balance; }
+  footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1.2rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+  }
+  .linkish {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    min-height: 2.75rem;
+    padding: 0;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    font-size: 0.82rem;
+  }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(1rem + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    max-width: calc(100% - 2rem);
+    background: var(--ink);
+    color: var(--lime-ink);
+    border-radius: 999px;
+    padding: 0.7rem 1rem;
+    font-weight: 750;
+  }
+  noscript p {
+    margin: 1rem;
+    line-height: 1.5;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live { animation: none; }
+    button:active:not(:disabled) { transform: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="ribbon" id="ribbon" hidden>PCプレビューです。ブザーとセンサーは模擬です</p>
+  <header>
+    <div class="brand">
+      <span class="gate" aria-hidden="true"></span>
+      <div>
+        <p class="eyebrow">1 GATE</p>
+        <h1>スピードゲート</h1>
+      </div>
+    </div>
+    <div class="sensor" id="sensor">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="sensorLabel">接続中</span>
+    </div>
+  </header>
+
+  <section class="clock" id="clock" data-phase="idle" data-reason="none">
+    <p class="status" id="status" aria-live="polite"><span class="live" id="live" hidden></span><span id="statusText">待機</span></p>
+    <p class="time" id="time" data-fit="num">0.000</p>
+    <p class="unit" id="unit">SEC</p>
+    <p class="hint" id="hint">計測器を探しています</p>
+  </section>
+
+  <div class="modes" role="group" aria-label="計測モード">
+    <button type="button" id="modeDash" aria-pressed="true">合図ダッシュ</button>
+    <button type="button" id="modeShuttle" aria-pressed="false">往復シャトル</button>
+  </div>
+
+  <div class="actions">
+    <button type="button" class="go" id="start">スタート</button>
+    <div class="row">
+      <button type="button" id="reset">リセット</button>
+      <button type="button" id="clear">記録消去</button>
+    </div>
+  </div>
+
+  <section class="list" aria-labelledby="recordsHeading">
+    <div class="listHead">
+      <h2 id="recordsHeading">直近の記録</h2>
+      <span id="countLabel">0件</span>
+    </div>
+    <ol id="records"></ol>
+    <p class="empty" id="empty">まだ記録がありません。<br>計測するとここに残ります。</p>
+  </section>
+
+  <footer>
+    <span id="net">SpeedGate</span>
+    <button type="button" class="linkish" id="test">センサー試験</button>
+  </footer>
+</main>
+<p class="toast" id="toast" hidden role="status"></p>
+<noscript><p>この画面は JavaScript で計測器と通信します。ブラウザの設定で JavaScript を有効にしてください。</p></noscript>
+<script>
+(function () {
+  const clock = document.getElementById('clock');
+  const timeEl = document.getElementById('time');
+  const unitEl = document.getElementById('unit');
+  const statusText = document.getElementById('statusText');
+  const live = document.getElementById('live');
+  const hintEl = document.getElementById('hint');
+  const sensor = document.getElementById('sensor');
+  const sensorLabel = document.getElementById('sensorLabel');
+  const modeDash = document.getElementById('modeDash');
+  const modeShuttle = document.getElementById('modeShuttle');
+  const startBtn = document.getElementById('start');
+  const resetBtn = document.getElementById('reset');
+  const clearBtn = document.getElementById('clear');
+  const recordsEl = document.getElementById('records');
+  const emptyEl = document.getElementById('empty');
+  const countLabel = document.getElementById('countLabel');
+  const netEl = document.getElementById('net');
+  const testBtn = document.getElementById('test');
+  const toastEl = document.getElementById('toast');
+  const ribbon = document.getElementById('ribbon');
+
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ribbon.hidden = false;
+
+  let state = null;
+  let anchor = null;
+  let offline = false;
+  let lock = false;
+  let polling = false;
+  let toastTimer = 0;
+  let clearArmed = false;
+  let clearTimer = 0;
+  let recordsStamp = '';
+
+  function toast(message) {
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 1800);
+  }
+
+  function formatUs(us) {
+    const msTotal = Math.max(0, Math.round(us / 1000));
+    const ms = msTotal % 1000;
+    const secTotal = Math.floor(msTotal / 1000);
+    const sec = secTotal % 60;
+    const min = Math.floor(secTotal / 60);
+    const frac = String(ms).padStart(3, '0');
+    if (min > 0) return min + ':' + String(sec).padStart(2, '0') + '.' + frac;
+    return String(sec) + '.' + frac;
+  }
+
+  function modeLabel(mode) {
+    return mode === 'shuttle' ? 'シャトル' : 'ダッシュ';
+  }
+
+  function hintFor(s) {
+    if (s.phase === 'countdown') return '合図が鳴るまでゲートの前で待ってください';
+    if (s.phase === 'armed') return '1本目の通過で計測が始まります';
+    if (s.phase === 'running' && s.mode === 'shuttle') return '2本目の通過で止まります';
+    if (s.phase === 'running') return 'ゲートを通過すると止まります';
+    if (s.phase === 'finished' && s.reason === 'foul') return '合図の前にビームが切れました';
+    if (s.phase === 'finished' && s.reason === 'timeout') return '制限時間を超えました';
+    if (s.phase === 'finished' && s.reason === 'passage') return '記録しました。もう一度で次の計測です';
+    if (s.mode === 'shuttle') return '1本目の通過で開始し、2本目で停止します';
+    return 'カウントのあと、合図と同時に計測します';
+  }
+
+  function statusFor(s) {
+    if (s.phase === 'countdown') return 'カウント';
+    if (s.phase === 'armed') return 'アーム中';
+    if (s.phase === 'running') return '計測中';
+    if (s.phase === 'finished' && s.reason === 'foul') return 'フライング';
+    if (s.phase === 'finished' && s.reason === 'timeout') return 'タイムアウト';
+    if (s.phase === 'finished' && s.reason === 'passage') return '記録';
+    return '待機';
+  }
+
+  function paintTime(s, us) {
+    let text = formatUs(us);
+    let fit = 'num';
+    let showUnit = true;
+    if (s.phase === 'countdown') {
+      text = String(s.count || '');
+      showUnit = false;
+    } else if (s.phase === 'armed') {
+      text = 'READY';
+      fit = 'text';
+      showUnit = false;
+    } else if (s.phase === 'finished' && s.reason === 'foul') {
+      text = 'フライング';
+      fit = 'text';
+      showUnit = false;
+    } else if (s.phase === 'finished' && s.reason === 'timeout') {
+      text = '--.---';
+      fit = 'text';
+      showUnit = false;
+    }
+    timeEl.textContent = text;
+    timeEl.dataset.fit = fit;
+    unitEl.hidden = !showUnit;
+  }
+
+  function bestByMode(records) {
+    const best = {};
+    records.forEach(function (row) {
+      if (row.reason !== 'passage' || row.elapsedUs < 0) return;
+      const cur = best[row.mode];
+      if (!cur || row.elapsedUs < cur.elapsedUs) best[row.mode] = row;
+    });
+    return best;
+  }
+
+  function renderRecords(records) {
+    const best = bestByMode(records);
+    recordsEl.replaceChildren();
+    records.forEach(function (row, index) {
+      const li = document.createElement('li');
+      li.className = 'rec' + (index === 0 ? ' latest' : '') + (row.reason === 'foul' ? ' foul' : '');
+      const id = document.createElement('span');
+      id.className = 'id';
+      id.textContent = '#' + row.id;
+      const mode = document.createElement('span');
+      mode.className = 'mode';
+      mode.textContent = modeLabel(row.mode);
+      if (best[row.mode] && best[row.mode].id === row.id) {
+        const tag = document.createElement('span');
+        tag.className = 'best';
+        tag.textContent = '最良';
+        mode.append(' ', tag);
+      }
+      const time = document.createElement('span');
+      time.className = 't';
+      if (row.reason === 'foul') time.textContent = 'フライング';
+      else if (row.reason === 'passage') time.textContent = formatUs(row.elapsedUs);
+      else time.textContent = '—';
+      li.append(id, mode, time);
+      recordsEl.append(li);
+    });
+    emptyEl.hidden = records.length !== 0;
+    countLabel.textContent = records.length + '件';
+  }
+
+  function render(s) {
+    const busy = s.phase === 'countdown' || s.phase === 'armed' || s.phase === 'running';
+    clock.dataset.phase = s.phase;
+    clock.dataset.reason = s.reason || 'none';
+    statusText.textContent = statusFor(s);
+    live.hidden = s.phase !== 'running';
+    const shown = (s.phase === 'running' && anchor) ? anchor.us : s.elapsedUs;
+    paintTime(s, shown);
+    hintEl.textContent = hintFor(s);
+    sensor.classList.toggle('on', !!s.beam);
+    sensorLabel.textContent = s.beam ? '検知' : 'クリア';
+    modeDash.setAttribute('aria-pressed', s.mode === 'dash' ? 'true' : 'false');
+    modeShuttle.setAttribute('aria-pressed', s.mode === 'shuttle' ? 'true' : 'false');
+    modeDash.disabled = busy || lock;
+    modeShuttle.disabled = busy || lock;
+    startBtn.disabled = busy || lock;
+    if (s.phase === 'finished') startBtn.textContent = 'もう一度';
+    else if (s.mode === 'shuttle') startBtn.textContent = 'アーム';
+    else startBtn.textContent = 'スタート';
+    resetBtn.textContent = busy ? '中止' : 'リセット';
+    resetBtn.classList.toggle('danger', busy);
+    const records = s.records || [];
+    const stamp = String(s.gen) + ':' + records.length;
+    if (stamp !== recordsStamp) {
+      recordsStamp = stamp;
+      renderRecords(records);
+    }
+    netEl.textContent = (s.ssid || 'SpeedGate') + '  ·  v' + (s.ver || '');
+  }
+
+  function markOffline() {
+    offline = true;
+    document.body.classList.add('offline');
+    sensor.classList.remove('on');
+    sensorLabel.textContent = '通信切れ';
+    if (!state) hintEl.textContent = '計測器を探しています';
+  }
+
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (!res.ok) throw new Error('status');
+      const next = await res.json();
+      const wasOffline = offline;
+      offline = false;
+      document.body.classList.remove('offline');
+      state = next;
+      if (next.phase === 'running') anchor = { us: next.elapsedUs, t: performance.now() };
+      else anchor = null;
+      render(next);
+      if (wasOffline) toast('接続しました');
+    } catch (err) {
+      markOffline();
+    } finally {
+      polling = false;
+    }
+  }
+
+  async function post(url) {
+    lock = true;
+    if (state) render(state);
+    try {
+      const res = await fetch(url, { method: 'POST', cache: 'no-store' });
+      let data = {};
+      try { data = await res.json(); } catch (err) { data = {}; }
+      if (!res.ok) {
+        toast(data.error === 'busy' ? '計測中は切り替えられません' : '操作できませんでした');
+      }
+      return data;
+    } catch (err) {
+      markOffline();
+      return null;
+    } finally {
+      lock = false;
+      await poll();
+    }
+  }
+
+  modeDash.addEventListener('click', function () { post('/api/mode/dash'); });
+  modeShuttle.addEventListener('click', function () { post('/api/mode/shuttle'); });
+  startBtn.addEventListener('click', function () { post('/api/start'); });
+  resetBtn.addEventListener('click', function () { post('/api/reset'); });
+  clearBtn.addEventListener('click', function () {
+    if (!clearArmed) {
+      clearArmed = true;
+      clearBtn.textContent = 'もう一度で消去';
+      clearTimer = setTimeout(function () {
+        clearArmed = false;
+        clearBtn.textContent = '記録消去';
+      }, 2500);
+      return;
+    }
+    clearTimeout(clearTimer);
+    clearArmed = false;
+    clearBtn.textContent = '記録消去';
+    post('/api/records/clear');
+  });
+  testBtn.addEventListener('click', async function () {
+    const data = await post('/api/test-break');
+    if (data && data.result === 'ignored') toast('今は通過を受け付けていません');
+  });
+
+  function frame() {
+    if (state && state.phase === 'running' && anchor) {
+      paintTime(state, anchor.us + (performance.now() - anchor.t) * 1000);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) poll();
+  });
+
+  poll();
+  setInterval(poll, 150);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
