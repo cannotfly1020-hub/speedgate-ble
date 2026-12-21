@@ -48,10 +48,15 @@ export function deleteAthlete(id) {
   return { ok: true };
 }
 
+function makeHistoryId() {
+  return "h" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
 export function normalizeRow(row) {
   const distance = row.distanceM;
   return {
     ...row,
+    id: row.id || makeHistoryId(),
     athleteId: row.athleteId || GUEST_ID,
     athleteName: row.athleteName || GUEST_NAME,
     distanceM: distance == null || distance === "" ? null : Number(distance),
@@ -69,7 +74,7 @@ export function loadHistory() {
   let changed = false;
   const normalized = rows.map((row) => {
     const next = normalizeRow(row || {});
-    if (!row || row.athleteId !== next.athleteId || row.athleteName !== next.athleteName || row.distanceM !== next.distanceM) {
+    if (!row || row.id !== next.id || row.athleteId !== next.athleteId || row.athleteName !== next.athleteName || row.distanceM !== next.distanceM) {
       changed = true;
     }
     return next;
@@ -111,6 +116,7 @@ export function computeStats(rows) {
 export function appendHistory(entry) {
   const rows = loadHistory();
   rows.unshift({
+    id: makeHistoryId(),
     at: new Date().toLocaleString("ja-JP", { hour12: false }),
     athleteId: entry.athleteId,
     athleteName: entry.athleteName,
@@ -122,6 +128,18 @@ export function appendHistory(entry) {
   });
   saveHistory(rows);
   return rows;
+}
+
+export function deleteHistoryItem(id) {
+  if (!id) return loadHistory();
+  const rows = loadHistory().filter((row) => row.id !== id);
+  saveHistory(rows);
+  return rows;
+}
+
+export function clearHistory() {
+  saveHistory([]);
+  return [];
 }
 
 function csvCell(value) {

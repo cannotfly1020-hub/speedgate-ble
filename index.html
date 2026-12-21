@@ -107,14 +107,33 @@
   .hint { margin: 12px 0; line-height: 1.5; }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
   .stats b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .history-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 8px 0;
+  }
+  .history-bar .stats { margin: 0; flex: 1 1 180px; }
+  #clearHistory { min-height: 40px; padding: 0 12px; }
   h2 { font-size: 1rem; margin: 22px 0 8px; }
   ol { list-style: none; padding: 0; margin: 0; }
   li {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr auto auto;
     gap: 8px;
+    align-items: center;
     padding: 10px 0;
     border-bottom: 1px solid var(--line);
+  }
+  li span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  li button {
+    min-height: 36px;
+    padding: 0 10px;
   }
   #trendChart {
     width: 100%;
@@ -211,7 +230,10 @@
       </select>
     </div>
   </div>
-  <div class="stats" id="stats">ベスト — 平均 — 件数 0</div>
+  <div class="history-bar">
+    <div class="stats" id="stats">ベスト — 平均 — 件数 0</div>
+    <button id="clearHistory" type="button">全消去</button>
+  </div>
   <svg id="trendChart" viewBox="0 0 640 220" role="img" aria-label="直近記録の推移"></svg>
   <p class="chart-note" id="chartNote"></p>
   <ol id="history" class="history"></ol>

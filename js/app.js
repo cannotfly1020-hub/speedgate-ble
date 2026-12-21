@@ -13,10 +13,13 @@ import {
   addAthlete,
   appendHistory,
   athleteLabel,
+  clearHistory,
   computeStats,
   deleteAthlete,
+  deleteHistoryItem,
   exportCsv,
   filteredHistory,
+  loadHistory,
   loadAthletes,
   selectedAthlete,
 } from "./storage.js";
@@ -34,6 +37,7 @@ const ui = {
   sprint: document.getElementById("sprint"),
   reset: document.getElementById("reset"),
   csv: document.getElementById("csv"),
+  clearHistory: document.getElementById("clearHistory"),
   modeLap: document.getElementById("modeLap"),
   modeSprint: document.getElementById("modeSprint"),
   athleteSelect: document.getElementById("athleteSelect"),
@@ -209,7 +213,14 @@ function renderHistory(rows) {
     const msNote = row.result === "foul" || row.elapsedMs == null ? "" : `  (${formatMs(row.elapsedMs)})`;
     left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "スタート→ゴール"}  ${row.result}${distance}${msNote}`;
     right.textContent = row.result === "foul" ? "—" : formatSec(row.elapsedMs);
-    li.append(left, right);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "削除";
+    remove.addEventListener("click", () => {
+      deleteHistoryItem(row.id);
+      renderAll();
+    });
+    li.append(left, right, remove);
     ui.history.append(li);
   }
 }
@@ -393,6 +404,17 @@ function onExportCsv() {
   if (!exportCsv()) ui.detail.textContent = "記録がありません";
 }
 
+function onClearHistory() {
+  if (!loadHistory().length) {
+    ui.detail.textContent = "記録がありません";
+    return;
+  }
+  if (!confirm("履歴をすべて消去しますか？")) return;
+  clearHistory();
+  renderAll();
+  ui.detail.textContent = "履歴をすべて消去しました。";
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") releaseWakeLock();
   else syncWakeLock();
@@ -416,6 +438,7 @@ ui.sprint.addEventListener("click", async () => {
 });
 ui.reset.addEventListener("click", () => { resetRun(); });
 ui.csv.addEventListener("click", onExportCsv);
+ui.clearHistory.addEventListener("click", onClearHistory);
 ui.modeLap.addEventListener("click", () => setMode("lap"));
 ui.modeSprint.addEventListener("click", () => setMode("sprint"));
 ui.athleteAdd.addEventListener("click", onAddAthlete);
