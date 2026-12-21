@@ -62,11 +62,23 @@
     border-radius: 14px;
   }
   .panel h2 { margin: 0 0 8px; }
-  .row, .modes, .actions, .filters { display: grid; gap: 8px; }
-  .row { grid-template-columns: 1fr 88px auto auto; }
+  .row, .modes, .actions, .filters, .compact { display: grid; gap: 8px; }
+  .row { grid-template-columns: 1fr 88px auto auto; margin-top: 8px; }
+  .compact { grid-template-columns: minmax(0, 1fr) 7.5rem; }
   .modes, .filters { grid-template-columns: 1fr 1fr; }
-  .modes { margin: 14px 0; }
+  .modes { margin: 10px 0 8px; }
   .actions { grid-template-columns: 1fr 1fr; }
+  .lead { grid-template-columns: 1.3fr 1fr 1fr; margin-bottom: 10px; }
+  .tail { grid-template-columns: 1fr 1fr 1fr; margin-top: 18px; }
+  details { margin-top: 8px; }
+  summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-weight: 700;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
   label { display: block; color: var(--muted); font-size: 0.82rem; margin-bottom: 4px; }
   input, select {
     width: 100%;
@@ -122,6 +134,13 @@
   }
   @media (max-width: 560px) {
     .row { grid-template-columns: 1fr 1fr; }
+    .compact { grid-template-columns: minmax(0, 1fr) 6.8rem; }
+    .lead { grid-template-columns: 1fr 1fr; }
+    .lead #connect { grid-column: 1 / -1; }
+    .tail { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 360px) {
+    .compact { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -138,48 +157,44 @@
     <div class="sub" id="detail">BLE 接続後、ゲート通過のタイムスタンプ差分を表示します。</div>
   </section>
 
-  <section class="panel">
-    <h2>対象選手</h2>
-    <label for="athleteSelect">計測する選手</label>
-    <select id="athleteSelect"></select>
-    <div class="row" style="margin-top:8px">
-      <div>
-        <label for="athleteName">名前</label>
-        <input id="athleteName" maxlength="24" placeholder="山田">
-      </div>
-      <div>
-        <label for="athleteBib">背番号</label>
-        <input id="athleteBib" maxlength="6" inputmode="numeric" placeholder="任意">
-      </div>
-      <button id="athleteAdd" type="button">追加</button>
-      <button id="athleteDelete" type="button">削除</button>
-    </div>
-    <div style="margin-top:8px">
-      <label for="distanceM">距離 (m・任意)</label>
-      <input id="distanceM" inputmode="decimal" placeholder="空欄可">
-    </div>
-  </section>
-
   <div class="modes">
     <button id="modeLap" class="active" type="button">ラップ</button>
     <button id="modeSprint" type="button">スプリント</button>
   </div>
 
-  <div class="actions">
+  <div class="actions lead">
     <button id="connect" class="primary" type="button">BLE接続</button>
-    <button id="disconnect" type="button" disabled>切断</button>
-    <button id="beep" type="button" disabled>テスト音（BEEP）</button>
     <button id="sprint" type="button" disabled>スプリント開始</button>
     <button id="reset" type="button">計測リセット</button>
-    <button id="csv" type="button">CSV出力</button>
   </div>
 
-  <p class="hint">
-    この画面は Bluetooth だけでゲートと話します。スマホの 4G/5G や Mac の Wi-Fi は切りません。
-    Chrome で <code>http://127.0.0.1</code> または HTTPS から開いてください。
-    ラップは 1 回目がスタート、2 回目がゴール、その後はラップです。
-    スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
-  </p>
+  <section class="panel">
+    <div class="compact">
+      <div>
+        <label for="athleteSelect">対象選手</label>
+        <select id="athleteSelect"></select>
+      </div>
+      <div>
+        <label for="distanceM">距離 (m・任意)</label>
+        <input id="distanceM" inputmode="decimal" placeholder="空欄可">
+      </div>
+    </div>
+    <details>
+      <summary>選手を追加・編集</summary>
+      <div class="row">
+        <div>
+          <label for="athleteName">名前</label>
+          <input id="athleteName" maxlength="24" placeholder="山田">
+        </div>
+        <div>
+          <label for="athleteBib">背番号</label>
+          <input id="athleteBib" maxlength="6" inputmode="numeric" placeholder="任意">
+        </div>
+        <button id="athleteAdd" type="button">追加</button>
+        <button id="athleteDelete" type="button">削除</button>
+      </div>
+    </details>
+  </section>
 
   <h2>履歴と推移</h2>
   <div class="filters">
@@ -200,6 +215,19 @@
   <svg id="trendChart" viewBox="0 0 640 220" role="img" aria-label="直近記録の推移"></svg>
   <p class="chart-note" id="chartNote"></p>
   <ol id="history" class="history"></ol>
+
+  <div class="actions tail">
+    <button id="disconnect" type="button" disabled>切断</button>
+    <button id="beep" type="button" disabled>テスト音（BEEP）</button>
+    <button id="csv" type="button">CSV出力</button>
+  </div>
+
+  <p class="hint">
+    この画面は Bluetooth だけでゲートと話します。スマホの 4G/5G や Mac の Wi-Fi は切りません。
+    Chrome で <code>http://127.0.0.1</code> または HTTPS から開いてください。
+    ラップは 1 回目がスタート、2 回目がゴール、その後はラップです。
+    スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
+  </p>
 
   <h2>受信ログ</h2>
   <div id="log" class="log"></div>
