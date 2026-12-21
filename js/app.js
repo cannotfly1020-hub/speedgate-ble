@@ -77,8 +77,16 @@ function setConnected(on) {
   syncWakeLock();
 }
 
+function formatSec(ms) {
+  return `${(Math.max(0, Number(ms) || 0) / 1000).toFixed(2)} s`;
+}
+
+function formatMs(ms) {
+  return `${Math.max(0, Math.round(Number(ms) || 0))} ms`;
+}
+
 function showTime(ms) {
-  ui.time.textContent = `${Math.max(0, Math.round(ms))} ms`;
+  ui.time.textContent = formatSec(ms);
 }
 
 function sprintInProgress() {
@@ -185,10 +193,10 @@ function onDeleteAthlete() {
 function renderStats(rows) {
   const stats = computeStats(rows);
   if (stats.empty) {
-    ui.stats.innerHTML = "ベスト —　平均 —　件数 0";
+    ui.stats.innerHTML = "ベスト — 平均 — 件数 0";
     return;
   }
-  ui.stats.innerHTML = `ベスト <b>${stats.best} ms</b>　平均 <b>${stats.avg} ms</b>　件数 <b>${stats.count}</b>`;
+  ui.stats.innerHTML = `ベスト <b>${formatSec(stats.best)}</b> (${formatMs(stats.best)})　平均 <b>${formatSec(stats.avg)}</b> (${formatMs(stats.avg)})　件数 <b>${stats.count}</b>`;
 }
 
 function renderHistory(rows) {
@@ -198,8 +206,9 @@ function renderHistory(rows) {
     const left = document.createElement("span");
     const right = document.createElement("span");
     const distance = row.distanceM == null || Number.isNaN(row.distanceM) ? "" : `  ${row.distanceM} m`;
-    left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "スタート→ゴール"}  ${row.result}${distance}`;
-    right.textContent = row.result === "foul" ? "—" : `${row.elapsedMs} ms`;
+    const msNote = row.result === "foul" || row.elapsedMs == null ? "" : `  (${formatMs(row.elapsedMs)})`;
+    left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "スタート→ゴール"}  ${row.result}${distance}${msNote}`;
+    right.textContent = row.result === "foul" ? "—" : formatSec(row.elapsedMs);
     li.append(left, right);
     ui.history.append(li);
   }
@@ -255,7 +264,7 @@ function onLapBeam(t) {
     run.laps.push(split);
     showTime(split);
     ui.phase.textContent = "ゴール";
-    ui.detail.textContent = `ゴール ${split} ms。次を測るには計測リセットを押してください。`;
+    ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。次を測るには計測リセットを押してください。`;
     pushHistory("finish", split, run.laps.slice());
     log(`lap finish ${split} ms`);
     ui.reset.classList.add("primary");
@@ -274,7 +283,7 @@ function onSprintBeam(t) {
   run.done = true;
   showTime(elapsed);
   ui.phase.textContent = "ゴール";
-  ui.detail.textContent = `スプリント ${elapsed} ms`;
+  ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})`;
   pushHistory("finish", elapsed, []);
   log(`sprint ${elapsed} ms`);
   ui.reset.classList.add("primary");

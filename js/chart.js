@@ -14,10 +14,16 @@ export function renderChart(svg, noteEl, rows) {
     noteEl.textContent = "グラフ表示には有効記録が2件以上必要です";
     return;
   }
-  noteEl.textContent = "右が最新です。赤印はフライングです。";
+  const timesPreview = valid.map((row) => Number(row.elapsedMs));
+  const previewMin = Math.min(...timesPreview);
+  const previewMax = Math.max(...timesPreview);
+  const outlier = previewMin > 0 && previewMax / previewMin >= 2.5;
+  noteEl.textContent = outlier
+    ? "右が最新です。赤印はフライングです。外れ値がある場合は履歴整理を推奨します。"
+    : "右が最新です。赤印はフライングです。";
   const width = 640;
   const height = 220;
-  const left = 52;
+  const left = 68;
   const right = 16;
   const top = 16;
   const bottom = 28;
@@ -32,10 +38,10 @@ export function renderChart(svg, noteEl, rows) {
   }
   const xAt = (index) => left + (recent.length === 1 ? plotW / 2 : (plotW * index) / (recent.length - 1));
   const yAt = (ms) => top + ((max - ms) / (max - min)) * plotH;
-  svg.append(svgEl("text", { x: 8, y: top + 4, fill: "#a8b4a4", "font-size": "12" }));
-  svg.lastChild.textContent = `${max}`;
-  svg.append(svgEl("text", { x: 8, y: top + plotH, fill: "#a8b4a4", "font-size": "12" }));
-  svg.lastChild.textContent = `${min}`;
+  svg.append(svgEl("text", { x: 4, y: top + 4, fill: "#a8b4a4", "font-size": "11" }));
+  svg.lastChild.textContent = `${(max / 1000).toFixed(2)} s`;
+  svg.append(svgEl("text", { x: 4, y: top + plotH, fill: "#a8b4a4", "font-size": "11" }));
+  svg.lastChild.textContent = `${(min / 1000).toFixed(2)} s`;
   svg.append(svgEl("line", { x1: left, y1: top, x2: left, y2: top + plotH, stroke: "#314033" }));
   svg.append(svgEl("line", { x1: left, y1: top + plotH, x2: left + plotW, y2: top + plotH, stroke: "#314033" }));
 
