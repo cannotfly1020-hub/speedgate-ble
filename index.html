@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10140f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SpeedGate">
+<meta name="description" content="ESP32 SpeedGate の BLE 計測画面。Wi-Fi やモバイル回線はそのまま使います。">
+<link rel="manifest" id="manifest">
+<title>SpeedGate BLE</title>
+<style>
+  :root {
+    --bg: #10140f;
+    --raise: #182017;
+    --line: #314033;
+    --ink: #f4f7f0;
+    --muted: #a8b4a4;
+    --lime: #d6ff3c;
+    --lime-ink: #16200a;
+    --amber: #ffc14a;
+    --red: #ff5d45;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  main { max-width: 720px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  h1 { font-size: 1.25rem; margin: 0; letter-spacing: 0.04em; }
+  .status { color: var(--muted); font-size: 0.9rem; }
+  .status.ok { color: var(--lime); }
+  .status.bad { color: var(--red); }
+  .clock {
+    margin: 18px 0 8px;
+    padding: 18px 16px 14px;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+  }
+  .clock .label { color: var(--muted); font-size: 0.85rem; }
+  .clock .value {
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(2.6rem, 12vw, 4.4rem);
+    line-height: 1;
+    margin-top: 6px;
+  }
+  .clock .sub { margin-top: 8px; color: var(--amber); min-height: 1.3em; }
+  .modes, .actions { display: grid; gap: 8px; }
+  .modes { grid-template-columns: 1fr 1fr; margin: 14px 0; }
+  .actions { grid-template-columns: 1fr 1fr; }
+  button {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: #222b20;
+    color: var(--ink);
+    border-radius: 12px;
+    min-height: 48px;
+    font: inherit;
+    font-weight: 700;
+  }
+  button.primary { background: var(--lime); color: var(--lime-ink); border-color: var(--lime); }
+  button.active { outline: 2px solid var(--lime); }
+  button:disabled { opacity: 0.45; }
+  .hint, .log, .history { color: var(--muted); font-size: 0.88rem; }
+  .hint { margin: 12px 0; line-height: 1.5; }
+  h2 { font-size: 1rem; margin: 22px 0 8px; }
+  ol { list-style: none; padding: 0; margin: 0; }
+  li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .log {
+    white-space: pre-wrap;
+    background: #0c100b;
+    border-radius: 12px;
+    padding: 10px;
+    max-height: 180px;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>SpeedGate BLE</h1>
+    <div id="link" class="status">未接続</div>
+  </header>
+
+  <section class="clock">
+    <div class="label" id="phase">待機</div>
+    <div class="value" id="time">0 ms</div>
+    <div class="sub" id="detail">BLE 接続後、ゲート通過のタイムスタンプ差分を表示します。</div>
+  </section>
+
+  <div class="modes">
+    <button id="modeLap" class="active" type="button">ラップ</button>
+    <button id="modeSprint" type="button">スプリント</button>
+  </div>
+
+  <div class="actions">
+    <button id="connect" class="primary" type="button">BLE接続</button>
+    <button id="disconnect" type="button" disabled>切断</button>
+    <button id="beep" type="button" disabled>テスト音（BEEP）</button>
+    <button id="sprint" type="button" disabled>スプリント開始</button>
+    <button id="reset" type="button">計測リセット</button>
+    <button id="csv" type="button">CSV出力</button>
+  </div>
+
+  <p class="hint">
+    この画面は Bluetooth だけでゲートと話します。スマホの 4G/5G や Mac の Wi-Fi は切りません。
+    Chrome で <code>http://127.0.0.1</code> または HTTPS から開いてください。
+    ラップは 1 回目がスタート、2 回目がゴール、その後はラップです。
+    スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
+  </p>
+
+  <h2>履歴</h2>
+  <ol id="history" class="history"></ol>
+
+  <h2>受信ログ</h2>
+  <div id="log" class="log"></div>
+</main>
+<script>
+const SERVICE = "7a1e0001-5b3c-4d8e-9f21-6c0a4b8d2e10";
+const TX = "7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10";
+const RX = "7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10";
+const STORE = "speedgate-ble-history-v1";
+
+const ui = {
+  link: document.getElementById("link"),
+  phase: document.getElementById("phase"),
+  time: document.getElementById("time"),
+  detail: document.getElementById("detail"),
+  history: document.getElementById("history"),
+  log: document.getElementById("log"),
+  connect: document.getElementById("connect"),
+  disconnect: document.getElementById("disconnect"),
+  beep: document.getElementById("beep"),
+  sprint: document.getElementById("sprint"),
+  reset: document.getElementById("reset"),
+  csv: document.getElementById("csv"),
+  modeLap: document.getElementById("modeLap"),
+  modeSprint: document.getElementById("modeSprint"),
+};
+
+let device = null;
+let rxChar = null;
+let mode = "lap";
+let run = freshRun();
+
+function freshRun() {
+  return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
+}
+
+function log(line) {
+  const stamp = new Date().toLocaleTimeString("ja-JP", { hour12: false });
+  ui.log.textContent = `${stamp}  ${line}\n` + ui.log.textContent;
+}
+
+function setLink(text, kind) {
+  ui.link.textContent = text;
+  ui.link.className = "status" + (kind ? " " + kind : "");
+}
+
+function setConnected(on) {
+  ui.connect.disabled = on;
+  ui.disconnect.disabled = !on;
+  ui.beep.disabled = !on;
+  ui.sprint.disabled = !on || mode !== "sprint";
+}
+
+function showTime(ms) {
+  ui.time.textContent = `${Math.max(0, Math.round(ms))} ms`;
+}
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem(STORE) || "[]"); }
+  catch { return []; }
+}
+
+function saveHistory(rows) {
+  localStorage.setItem(STORE, JSON.stringify(rows.slice(0, 200)));
+}
+
+function renderHistory() {
+  const rows = loadHistory();
+  ui.history.innerHTML = rows.length ? "" : "<li>まだ記録はありません</li>";
+  for (const row of rows) {
+    const li = document.createElement("li");
+    const left = document.createElement("span");
+    const right = document.createElement("span");
+    left.textContent = `${row.at}  ${row.mode === "sprint" ? "スプリント" : "ラップ"}  ${row.result}`;
+    right.textContent = row.result === "foul" ? "—" : `${row.elapsedMs} ms`;
+    li.append(left, right);
+    ui.history.append(li);
+  }
+}
+
+function pushHistory(result, elapsedMs, laps) {
+  const rows = loadHistory();
+  rows.unshift({
+    at: new Date().toLocaleString("ja-JP", { hour12: false }),
+    mode,
+    result,
+    elapsedMs: result === "foul" ? null : Math.round(elapsedMs),
+    laps: laps || [],
+  });
+  saveHistory(rows);
+  renderHistory();
+}
+
+async function writeCmd(text) {
+  if (!rxChar) throw new Error("未接続");
+  const bytes = new TextEncoder().encode(text);
+  if (rxChar.properties.writeWithoutResponse) await rxChar.writeValueWithoutResponse(bytes);
+  else await rxChar.writeValue(bytes);
+  log("TX " + text);
+}
+
+function onLapBeam(t) {
+  if (run.startT == null) {
+    run.startT = t;
+    run.lastT = t;
+    ui.phase.textContent = "計測中";
+    ui.detail.textContent = "スタート。次の通過がゴールです。";
+    showTime(0);
+    return;
+  }
+  const split = t - run.lastT;
+  const total = t - run.startT;
+  run.lastT = t;
+  if (!run.done) {
+    run.done = true;
+    run.laps.push(split);
+    showTime(split);
+    ui.phase.textContent = "ゴール";
+    ui.detail.textContent = `ゴール ${split} ms。以降の通過はラップです。`;
+    pushHistory("finish", split, run.laps.slice());
+    log(`lap finish ${split} ms`);
+    return;
+  }
+  run.laps.push(split);
+  showTime(split);
+  ui.phase.textContent = "ラップ";
+  ui.detail.textContent = `ラップ ${split} ms / 合計 ${total} ms`;
+  pushHistory("lap", split, [split]);
+  log(`lap ${split} ms total ${total} ms`);
+}
+
+function onSprintBeam(t) {
+  if (!run.armed || run.foul || run.done) return;
+  if (run.goT == null) {
+    run.foul = true;
+    ui.phase.textContent = "フライング";
+    ui.detail.textContent = "合図の前にビームが切れました。";
+    showTime(0);
+    pushHistory("foul", 0, []);
+    log("sprint foul");
+    return;
+  }
+  if (run.done) return;
+  const elapsed = t - run.goT;
+  run.done = true;
+  showTime(elapsed);
+  ui.phase.textContent = "ゴール";
+  ui.detail.textContent = `スプリント ${elapsed} ms`;
+  pushHistory("finish", elapsed, []);
+  log(`sprint ${elapsed} ms`);
+}
+
+function onNotify(event) {
+  const raw = new TextDecoder().decode(event.target.value).replace(/\0/g, "").trim();
+  log("RX " + raw);
+  let msg;
+  try { msg = JSON.parse(raw); }
+  catch {
+    ui.detail.textContent = "JSON を解釈できません。MTU 不足で途中までしか届いていない可能性があります。";
+    return;
+  }
+  if (msg.ev === "pong") {
+    ui.detail.textContent = `疎通 OK  t=${msg.t}`;
+    return;
+  }
+  if (msg.ev === "beep") return;
+  if (msg.ev === "tick") {
+    ui.phase.textContent = String(msg.n);
+    ui.detail.textContent = "カウントダウン";
+    showTime(0);
+    return;
+  }
+  if (msg.ev === "go") {
+    run.goT = msg.t;
+    run.armed = true;
+    ui.phase.textContent = "GO";
+    ui.detail.textContent = "合図。通過で停止します。";
+    showTime(0);
+    return;
+  }
+  if (msg.ev === "foul") {
+    if (!run.foul) onSprintBeam(msg.t || 0);
+    return;
+  }
+  if (msg.ev === "stop") {
+    ui.detail.textContent = "スプリントを中止しました。";
+    return;
+  }
+  if (typeof msg.t === "number" && typeof msg.seq === "number") {
+    if (mode === "sprint") onSprintBeam(msg.t);
+    else onLapBeam(msg.t);
+  }
+}
+
+async function connect() {
+  if (!navigator.bluetooth) {
+    setLink("このブラウザは Web Bluetooth 非対応", "bad");
+    ui.detail.textContent = "Android の Chrome か Mac の Chrome で開いてください。iPhone の Chrome は Web Bluetooth に対応していません。";
+    return;
+  }
+  if (!window.isSecureContext) {
+    setLink("安全な接続が必要", "bad");
+    ui.detail.textContent = "file:// ではなく http://127.0.0.1 か HTTPS で開いてください。";
+    return;
+  }
+  setLink("選択中");
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ name: "SpeedGate-BLE" }, { services: [SERVICE] }],
+      optionalServices: [SERVICE],
+    });
+    device.addEventListener("gattserverdisconnected", () => {
+      rxChar = null;
+      setConnected(false);
+      setLink("切断", "bad");
+      log("disconnected");
+    });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(TX);
+    rxChar = await service.getCharacteristic(RX);
+    tx.addEventListener("characteristicvaluechanged", onNotify);
+    await tx.startNotifications();
+    setConnected(true);
+    setLink("接続中", "ok");
+    log("connected " + (device.name || ""));
+    await writeCmd("PING");
+  } catch (err) {
+    rxChar = null;
+    setConnected(false);
+    setLink("接続失敗", "bad");
+    ui.detail.textContent = err && err.message ? err.message : String(err);
+    log("connect error " + ui.detail.textContent);
+  }
+}
+
+function disconnect() {
+  if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+  rxChar = null;
+  setConnected(false);
+  setLink("未接続");
+}
+
+async function resetRun() {
+  run = freshRun();
+  showTime(0);
+  ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "ラップ待機";
+  ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
+  if (rxChar && mode === "sprint") {
+    try { await writeCmd("STOP"); } catch (err) { log(String(err)); }
+  }
+}
+
+function setMode(next) {
+  mode = next;
+  ui.modeLap.classList.toggle("active", mode === "lap");
+  ui.modeSprint.classList.toggle("active", mode === "sprint");
+  ui.sprint.disabled = !rxChar || mode !== "sprint";
+  resetRun();
+}
+
+function exportCsv() {
+  const rows = loadHistory();
+  const lines = ["at,mode,result,elapsedMs,laps"];
+  for (const row of rows) {
+    const laps = (row.laps || []).join(" ");
+    lines.push([row.at, row.mode, row.result, row.elapsedMs ?? "", laps].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "speedgate-ble.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function installManifest() {
+  const icon = "data:image/svg+xml," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#10140f"/><rect x="28" y="78" width="136" height="36" rx="8" fill="#d6ff3c"/></svg>`
+  );
+  const manifest = {
+    name: "SpeedGate BLE",
+    short_name: "SpeedGate",
+    start_url: ".",
+    display: "standalone",
+    background_color: "#10140f",
+    theme_color: "#10140f",
+    lang: "ja",
+    icons: [{ src: icon, sizes: "192x192", type: "image/svg+xml", purpose: "any" }],
+  };
+  document.getElementById("manifest").href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" }));
+}
+
+ui.connect.addEventListener("click", connect);
+ui.disconnect.addEventListener("click", disconnect);
+ui.beep.addEventListener("click", () => writeCmd("BEEP").catch((err) => log(String(err))));
+ui.sprint.addEventListener("click", async () => {
+  run = freshRun();
+  run.armed = true;
+  ui.phase.textContent = "3";
+  ui.detail.textContent = "カウントダウンを開始します。";
+  try { await writeCmd("SPRINT"); }
+  catch (err) { log(String(err)); }
+});
+ui.reset.addEventListener("click", () => { resetRun(); });
+ui.csv.addEventListener("click", exportCsv);
+ui.modeLap.addEventListener("click", () => setMode("lap"));
+ui.modeSprint.addEventListener("click", () => setMode("sprint"));
+
+installManifest();
+renderHistory();
+setConnected(false);
+showTime(0);
+</script>
+</body>
+</html>

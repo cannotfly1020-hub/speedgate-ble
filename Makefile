@@ -19,8 +19,8 @@ $(BUILD)/engine_cli: src/timing_engine.cpp tools/engine_cli.cpp include/timing_e
 test: $(BUILD)/test_engine $(BUILD)/engine_cli web
 	$(BUILD)/test_engine
 	printf 'state 0\n' | $(BUILD)/engine_cli | grep -q '"phase":"idle"'
-	grep -q 'スピードゲート' web/index.html
-	grep -q 'もう一度で消去' web/index.html
+	grep -q 'BLE接続' index.html
+	grep -q 'CSV出力' index.html
 	node --check tools/preview_server.mjs
 
 cli: $(BUILD)/engine_cli
