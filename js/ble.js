@@ -4,6 +4,8 @@ export const RX = "7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10";
 
 let device = null;
 let rxChar = null;
+let watchedDevice = null;
+let watchedTx = null;
 let notifyListener = () => {};
 let connectionListener = () => {};
 let logListener = () => {};
@@ -30,6 +32,24 @@ function log(line) {
 
 function emitConnection(state) {
   connectionListener(state);
+}
+
+function onGattDisconnected() {
+  rxChar = null;
+  clearWatches();
+  emitConnection({ phase: "disconnected", text: "切断", kind: "bad", connected: false });
+  log("disconnected");
+}
+
+function clearWatches() {
+  if (watchedDevice) {
+    watchedDevice.removeEventListener("gattserverdisconnected", onGattDisconnected);
+    watchedDevice = null;
+  }
+  if (watchedTx) {
+    watchedTx.removeEventListener("characteristicvaluechanged", onNotify);
+    watchedTx = null;
+  }
 }
 
 export function onNotify(event) {
@@ -70,15 +90,14 @@ export async function connect() {
       filters: [{ name: "SpeedGate-BLE" }, { services: [SERVICE] }],
       optionalServices: [SERVICE],
     });
-    device.addEventListener("gattserverdisconnected", () => {
-      rxChar = null;
-      emitConnection({ phase: "disconnected", text: "切断", kind: "bad", connected: false });
-      log("disconnected");
-    });
+    clearWatches();
+    watchedDevice = device;
+    device.addEventListener("gattserverdisconnected", onGattDisconnected);
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(SERVICE);
     const tx = await service.getCharacteristic(TX);
     rxChar = await service.getCharacteristic(RX);
+    watchedTx = tx;
     tx.addEventListener("characteristicvaluechanged", onNotify);
     await tx.startNotifications();
     emitConnection({ phase: "connected", text: "接続中", kind: "ok", connected: true });
@@ -86,6 +105,7 @@ export async function connect() {
     await writeCmd("PING");
   } catch (err) {
     rxChar = null;
+    clearWatches();
     emitConnection({
       phase: "failed",
       text: "接続失敗",
@@ -101,5 +121,6 @@ export async function connect() {
 export function disconnect() {
   if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
   rxChar = null;
+  clearWatches();
   emitConnection({ phase: "idle", text: "未接続", connected: false });
 }

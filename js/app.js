@@ -359,24 +359,25 @@ async function onConnect() {
   }
 }
 
-async function resetRun() {
+async function resetRun({ sendStop = mode === "sprint" } = {}) {
   run = freshRun();
   showTime(0);
-  ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "ラップ待機";
+  ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "スタート→ゴール待機";
   ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
   ui.reset.classList.remove("primary");
   syncWakeLock();
-  if (isConnected() && mode === "sprint") {
+  if (isConnected() && sendStop) {
     try { await writeCmd("STOP"); } catch (err) { log(String(err)); }
   }
 }
 
 function setMode(next) {
+  const prevMode = mode;
   mode = next;
   ui.modeLap.classList.toggle("active", mode === "lap");
   ui.modeSprint.classList.toggle("active", mode === "sprint");
   ui.sprint.disabled = !isConnected() || mode !== "sprint";
-  resetRun();
+  resetRun({ sendStop: prevMode === "sprint" });
 }
 
 function onExportCsv() {
