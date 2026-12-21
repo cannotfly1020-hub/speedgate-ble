@@ -1,0 +1,17 @@
+{
+  "name": "SpeedGate BLE",
+  "short_name": "SpeedGate",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#10140f",
+  "theme_color": "#10140f",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

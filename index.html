@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="SpeedGate">
 <meta name="description" content="ESP32 SpeedGate の BLE 計測画面。Wi-Fi やモバイル回線はそのまま使います。">
-<link rel="manifest" id="manifest">
+<link rel="manifest" href="./manifest.json">
 <title>SpeedGate BLE</title>
 <style>
   :root {
@@ -54,9 +54,30 @@
     margin-top: 6px;
   }
   .clock .sub { margin-top: 8px; color: var(--amber); min-height: 1.3em; }
-  .modes, .actions { display: grid; gap: 8px; }
-  .modes { grid-template-columns: 1fr 1fr; margin: 14px 0; }
+  .panel {
+    margin: 12px 0;
+    padding: 12px;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .panel h2 { margin: 0 0 8px; }
+  .row, .modes, .actions, .filters { display: grid; gap: 8px; }
+  .row { grid-template-columns: 1fr 88px auto auto; }
+  .modes, .filters { grid-template-columns: 1fr 1fr; }
+  .modes { margin: 14px 0; }
   .actions { grid-template-columns: 1fr 1fr; }
+  label { display: block; color: var(--muted); font-size: 0.82rem; margin-bottom: 4px; }
+  input, select {
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #10160f;
+    color: var(--ink);
+    font: inherit;
+    padding: 0 10px;
+  }
   button {
     appearance: none;
     border: 1px solid var(--line);
@@ -70,8 +91,10 @@
   button.primary { background: var(--lime); color: var(--lime-ink); border-color: var(--lime); }
   button.active { outline: 2px solid var(--lime); }
   button:disabled { opacity: 0.45; }
-  .hint, .log, .history { color: var(--muted); font-size: 0.88rem; }
+  .hint, .log, .history, .stats, .chart-note { color: var(--muted); font-size: 0.88rem; }
   .hint { margin: 12px 0; line-height: 1.5; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+  .stats b { color: var(--ink); font-variant-numeric: tabular-nums; }
   h2 { font-size: 1rem; margin: 22px 0 8px; }
   ol { list-style: none; padding: 0; margin: 0; }
   li {
@@ -81,6 +104,13 @@
     padding: 10px 0;
     border-bottom: 1px solid var(--line);
   }
+  #trendChart {
+    width: 100%;
+    height: 220px;
+    display: block;
+    background: #0c100b;
+    border-radius: 12px;
+  }
   .log {
     white-space: pre-wrap;
     background: #0c100b;
@@ -89,6 +119,9 @@
     max-height: 180px;
     overflow: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (max-width: 560px) {
+    .row { grid-template-columns: 1fr 1fr; }
   }
 </style>
 </head>
@@ -103,6 +136,28 @@
     <div class="label" id="phase">待機</div>
     <div class="value" id="time">0 ms</div>
     <div class="sub" id="detail">BLE 接続後、ゲート通過のタイムスタンプ差分を表示します。</div>
+  </section>
+
+  <section class="panel">
+    <h2>対象選手</h2>
+    <label for="athleteSelect">計測する選手</label>
+    <select id="athleteSelect"></select>
+    <div class="row" style="margin-top:8px">
+      <div>
+        <label for="athleteName">名前</label>
+        <input id="athleteName" maxlength="24" placeholder="山田">
+      </div>
+      <div>
+        <label for="athleteBib">背番号</label>
+        <input id="athleteBib" maxlength="6" inputmode="numeric" placeholder="任意">
+      </div>
+      <button id="athleteAdd" type="button">追加</button>
+      <button id="athleteDelete" type="button">削除</button>
+    </div>
+    <div style="margin-top:8px">
+      <label for="distanceM">距離 (m・任意)</label>
+      <input id="distanceM" inputmode="decimal" placeholder="空欄可">
+    </div>
   </section>
 
   <div class="modes">
@@ -126,7 +181,24 @@
     スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
   </p>
 
-  <h2>履歴</h2>
+  <h2>履歴と推移</h2>
+  <div class="filters">
+    <div>
+      <label for="filterAthlete">選手フィルタ</label>
+      <select id="filterAthlete"></select>
+    </div>
+    <div>
+      <label for="filterMode">モードフィルタ</label>
+      <select id="filterMode">
+        <option value="all">すべて</option>
+        <option value="lap">ラップ</option>
+        <option value="sprint">スプリント</option>
+      </select>
+    </div>
+  </div>
+  <div class="stats" id="stats">ベスト —　平均 —　件数 0</div>
+  <svg id="trendChart" viewBox="0 0 640 220" role="img" aria-label="直近記録の推移"></svg>
+  <p class="chart-note" id="chartNote"></p>
   <ol id="history" class="history"></ol>
 
   <h2>受信ログ</h2>
@@ -137,6 +209,10 @@ const SERVICE = "7a1e0001-5b3c-4d8e-9f21-6c0a4b8d2e10";
 const TX = "7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10";
 const RX = "7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10";
 const STORE = "speedgate-ble-history-v1";
+const ATHLETE_STORE = "speedgate-ble-athletes-v1";
+const HISTORY_LIMIT = 500;
+const GUEST_ID = "guest";
+const GUEST_NAME = "未指定";
 
 const ui = {
   link: document.getElementById("link"),
@@ -153,12 +229,25 @@ const ui = {
   csv: document.getElementById("csv"),
   modeLap: document.getElementById("modeLap"),
   modeSprint: document.getElementById("modeSprint"),
+  athleteSelect: document.getElementById("athleteSelect"),
+  athleteName: document.getElementById("athleteName"),
+  athleteBib: document.getElementById("athleteBib"),
+  athleteAdd: document.getElementById("athleteAdd"),
+  athleteDelete: document.getElementById("athleteDelete"),
+  distanceM: document.getElementById("distanceM"),
+  filterAthlete: document.getElementById("filterAthlete"),
+  filterMode: document.getElementById("filterMode"),
+  stats: document.getElementById("stats"),
+  chart: document.getElementById("trendChart"),
+  chartNote: document.getElementById("chartNote"),
 };
 
 let device = null;
 let rxChar = null;
 let mode = "lap";
 let run = freshRun();
+let bleConnected = false;
+let wakeLock = null;
 
 function freshRun() {
   return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
@@ -175,50 +264,321 @@ function setLink(text, kind) {
 }
 
 function setConnected(on) {
+  bleConnected = on;
   ui.connect.disabled = on;
   ui.disconnect.disabled = !on;
   ui.beep.disabled = !on;
   ui.sprint.disabled = !on || mode !== "sprint";
+  syncWakeLock();
 }
 
 function showTime(ms) {
   ui.time.textContent = `${Math.max(0, Math.round(ms))} ms`;
 }
 
+function sprintInProgress() {
+  return mode === "sprint" && run.armed && !run.done && !run.foul;
+}
+
+function shouldHoldWakeLock() {
+  return document.visibilityState === "visible" && (bleConnected || sprintInProgress());
+}
+
+async function releaseWakeLock() {
+  const lock = wakeLock;
+  wakeLock = null;
+  if (!lock) return;
+  try { await lock.release(); } catch { /* すでに解放済みなら無視する */ }
+}
+
+async function acquireWakeLock() {
+  if (!shouldHoldWakeLock()) return;
+  if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+  if (wakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (!shouldHoldWakeLock()) {
+      try { await lock.release(); } catch { /* 取得直後に条件が外れたら戻す */ }
+      return;
+    }
+    wakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (wakeLock === lock) wakeLock = null;
+    });
+  } catch {
+    wakeLock = null;
+  }
+}
+
+function syncWakeLock() {
+  if (shouldHoldWakeLock()) acquireWakeLock();
+  else releaseWakeLock();
+}
+
+function loadAthletes() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(ATHLETE_STORE) || "[]");
+    return Array.isArray(rows) ? rows.filter((row) => row && row.id && row.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAthletes(rows) {
+  localStorage.setItem(ATHLETE_STORE, JSON.stringify(rows));
+}
+
+function athleteLabel(athlete) {
+  return athlete.bib ? `${athlete.name} (#${athlete.bib})` : athlete.name;
+}
+
+function selectedAthlete() {
+  const id = ui.athleteSelect.value || GUEST_ID;
+  if (id === GUEST_ID) return { id: GUEST_ID, name: GUEST_NAME };
+  return loadAthletes().find((row) => row.id === id) || { id: GUEST_ID, name: GUEST_NAME };
+}
+
+function currentDistance() {
+  const raw = ui.distanceM.value.trim();
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function fillAthleteSelects() {
+  const athletes = loadAthletes();
+  const current = ui.athleteSelect.value || GUEST_ID;
+  const filter = ui.filterAthlete.value || "all";
+  ui.athleteSelect.innerHTML = "";
+  const guest = document.createElement("option");
+  guest.value = GUEST_ID;
+  guest.textContent = "ゲスト（未指定）";
+  ui.athleteSelect.append(guest);
+  ui.filterAthlete.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "all";
+  all.textContent = "全員";
+  ui.filterAthlete.append(all);
+  const guestFilter = document.createElement("option");
+  guestFilter.value = GUEST_ID;
+  guestFilter.textContent = "ゲスト（未指定）";
+  ui.filterAthlete.append(guestFilter);
+  for (const athlete of athletes) {
+    const option = document.createElement("option");
+    option.value = athlete.id;
+    option.textContent = athleteLabel(athlete);
+    ui.athleteSelect.append(option);
+    const filterOption = option.cloneNode(true);
+    ui.filterAthlete.append(filterOption);
+  }
+  ui.athleteSelect.value = [...ui.athleteSelect.options].some((opt) => opt.value === current) ? current : GUEST_ID;
+  ui.filterAthlete.value = [...ui.filterAthlete.options].some((opt) => opt.value === filter) ? filter : "all";
+}
+
+function addAthlete() {
+  const name = ui.athleteName.value.trim();
+  if (!name) {
+    ui.detail.textContent = "選手名を入れてください。";
+    return;
+  }
+  const athletes = loadAthletes();
+  const athlete = {
+    id: "a" + Date.now().toString(36),
+    name,
+    bib: ui.athleteBib.value.trim(),
+  };
+  athletes.push(athlete);
+  saveAthletes(athletes);
+  ui.athleteName.value = "";
+  ui.athleteBib.value = "";
+  fillAthleteSelects();
+  ui.athleteSelect.value = athlete.id;
+  ui.detail.textContent = `${athleteLabel(athlete)} を追加しました。`;
+}
+
+function deleteAthlete() {
+  const id = ui.athleteSelect.value;
+  if (!id || id === GUEST_ID) {
+    ui.detail.textContent = "削除する選手を選んでください。";
+    return;
+  }
+  const athletes = loadAthletes().filter((row) => row.id !== id);
+  saveAthletes(athletes);
+  fillAthleteSelects();
+  ui.athleteSelect.value = GUEST_ID;
+  renderAll();
+  ui.detail.textContent = "選手を削除しました。過去の記録はそのまま残ります。";
+}
+
+function normalizeRow(row) {
+  const distance = row.distanceM;
+  return {
+    ...row,
+    athleteId: row.athleteId || GUEST_ID,
+    athleteName: row.athleteName || GUEST_NAME,
+    distanceM: distance == null || distance === "" ? null : Number(distance),
+  };
+}
+
 function loadHistory() {
-  try { return JSON.parse(localStorage.getItem(STORE) || "[]"); }
-  catch { return []; }
+  let rows = [];
+  try { rows = JSON.parse(localStorage.getItem(STORE) || "[]"); }
+  catch { rows = []; }
+  if (!Array.isArray(rows)) rows = [];
+  let changed = false;
+  const normalized = rows.map((row) => {
+    const next = normalizeRow(row || {});
+    if (!row || row.athleteId !== next.athleteId || row.athleteName !== next.athleteName || row.distanceM !== next.distanceM) changed = true;
+    return next;
+  });
+  if (changed) localStorage.setItem(STORE, JSON.stringify(normalized.slice(0, HISTORY_LIMIT)));
+  return normalized;
 }
 
 function saveHistory(rows) {
-  localStorage.setItem(STORE, JSON.stringify(rows.slice(0, 200)));
+  localStorage.setItem(STORE, JSON.stringify(rows.slice(0, HISTORY_LIMIT)));
 }
 
-function renderHistory() {
-  const rows = loadHistory();
+function filteredHistory() {
+  const athlete = ui.filterAthlete.value || "all";
+  const modeFilter = ui.filterMode.value || "all";
+  return loadHistory().filter((row) => {
+    if (athlete !== "all" && row.athleteId !== athlete) return false;
+    if (modeFilter !== "all" && row.mode !== modeFilter) return false;
+    return true;
+  });
+}
+
+function validRows(rows) {
+  return rows.filter((row) => row.result !== "foul" && row.elapsedMs != null && Number.isFinite(Number(row.elapsedMs)));
+}
+
+function renderStats(rows) {
+  const valid = validRows(rows);
+  if (!valid.length) {
+    ui.stats.innerHTML = "ベスト —　平均 —　件数 0";
+    return;
+  }
+  const times = valid.map((row) => Number(row.elapsedMs));
+  const best = Math.min(...times);
+  const avg = Math.round(times.reduce((sum, value) => sum + value, 0) / times.length);
+  ui.stats.innerHTML = `ベスト <b>${best} ms</b>　平均 <b>${avg} ms</b>　件数 <b>${valid.length}</b>`;
+}
+
+function renderHistory(rows) {
   ui.history.innerHTML = rows.length ? "" : "<li>まだ記録はありません</li>";
   for (const row of rows) {
     const li = document.createElement("li");
     const left = document.createElement("span");
     const right = document.createElement("span");
-    left.textContent = `${row.at}  ${row.mode === "sprint" ? "スプリント" : "ラップ"}  ${row.result}`;
+    const distance = row.distanceM == null || Number.isNaN(row.distanceM) ? "" : `  ${row.distanceM} m`;
+    left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "ラップ"}  ${row.result}${distance}`;
     right.textContent = row.result === "foul" ? "—" : `${row.elapsedMs} ms`;
     li.append(left, right);
     ui.history.append(li);
   }
 }
 
+function svgEl(name, attrs) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function renderChart(rows) {
+  const svg = ui.chart;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const recent = rows.slice(0, 20).reverse();
+  const valid = validRows(recent);
+  if (recent.length === 0 || valid.length < 2) {
+    ui.chartNote.textContent = "グラフ表示には有効記録が2件以上必要です";
+    return;
+  }
+  ui.chartNote.textContent = "右が最新です。赤印はフライングです。";
+  const width = 640;
+  const height = 220;
+  const left = 52;
+  const right = 16;
+  const top = 16;
+  const bottom = 28;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const times = valid.map((row) => Number(row.elapsedMs));
+  let min = Math.min(...times);
+  let max = Math.max(...times);
+  if (min === max) {
+    min -= 1;
+    max += 1;
+  }
+  const xAt = (index) => left + (recent.length === 1 ? plotW / 2 : (plotW * index) / (recent.length - 1));
+  const yAt = (ms) => top + ((max - ms) / (max - min)) * plotH;
+  svg.append(svgEl("text", { x: 8, y: top + 4, fill: "#a8b4a4", "font-size": "12" }));
+  svg.lastChild.textContent = `${max}`;
+  svg.append(svgEl("text", { x: 8, y: top + plotH, fill: "#a8b4a4", "font-size": "12" }));
+  svg.lastChild.textContent = `${min}`;
+  svg.append(svgEl("line", { x1: left, y1: top, x2: left, y2: top + plotH, stroke: "#314033" }));
+  svg.append(svgEl("line", { x1: left, y1: top + plotH, x2: left + plotW, y2: top + plotH, stroke: "#314033" }));
+
+  const best = Math.min(...times);
+  const bestY = yAt(best);
+  svg.append(svgEl("line", {
+    x1: left, y1: bestY, x2: left + plotW, y2: bestY,
+    stroke: "#ffc14a", "stroke-dasharray": "5 4", "stroke-width": "1.5",
+  }));
+
+  const points = [];
+  recent.forEach((row, index) => {
+    if (row.result === "foul" || row.elapsedMs == null) return;
+    points.push(`${xAt(index)},${yAt(Number(row.elapsedMs))}`);
+  });
+  svg.append(svgEl("polyline", {
+    points: points.join(" "),
+    fill: "none",
+    stroke: "#d6ff3c",
+    "stroke-width": "2.5",
+  }));
+
+  recent.forEach((row, index) => {
+    const x = xAt(index);
+    if (row.result === "foul" || row.elapsedMs == null) {
+      svg.append(svgEl("circle", { cx: x, cy: top + plotH - 2, r: 5, fill: "#ff5d45" }));
+      return;
+    }
+    const ms = Number(row.elapsedMs);
+    const bestPoint = ms === best;
+    svg.append(svgEl("circle", {
+      cx: x,
+      cy: yAt(ms),
+      r: bestPoint ? 6 : 4,
+      fill: bestPoint ? "#ffc14a" : "#d6ff3c",
+      stroke: bestPoint ? "#fff4cc" : "none",
+      "stroke-width": bestPoint ? "2" : "0",
+    }));
+  });
+}
+
+function renderAll() {
+  const rows = filteredHistory();
+  renderStats(rows);
+  renderChart(rows);
+  renderHistory(rows);
+}
+
 function pushHistory(result, elapsedMs, laps) {
+  const athlete = selectedAthlete();
   const rows = loadHistory();
   rows.unshift({
     at: new Date().toLocaleString("ja-JP", { hour12: false }),
+    athleteId: athlete.id,
+    athleteName: athlete.name,
     mode,
+    distanceM: currentDistance(),
     result,
     elapsedMs: result === "foul" ? null : Math.round(elapsedMs),
     laps: laps || [],
   });
   saveHistory(rows);
-  renderHistory();
+  renderAll();
 }
 
 async function writeCmd(text) {
@@ -227,6 +587,18 @@ async function writeCmd(text) {
   if (rxChar.properties.writeWithoutResponse) await rxChar.writeValueWithoutResponse(bytes);
   else await rxChar.writeValue(bytes);
   log("TX " + text);
+}
+
+function markFoul() {
+  if (run.foul) return;
+  run.foul = true;
+  run.done = true;
+  ui.phase.textContent = "フライング";
+  ui.detail.textContent = "合図の前にビームが切れました。";
+  showTime(0);
+  pushHistory("foul", 0, []);
+  log("sprint foul");
+  syncWakeLock();
 }
 
 function onLapBeam(t) {
@@ -262,15 +634,9 @@ function onLapBeam(t) {
 function onSprintBeam(t) {
   if (!run.armed || run.foul || run.done) return;
   if (run.goT == null) {
-    run.foul = true;
-    ui.phase.textContent = "フライング";
-    ui.detail.textContent = "合図の前にビームが切れました。";
-    showTime(0);
-    pushHistory("foul", 0, []);
-    log("sprint foul");
+    markFoul();
     return;
   }
-  if (run.done) return;
   const elapsed = t - run.goT;
   run.done = true;
   showTime(elapsed);
@@ -278,6 +644,7 @@ function onSprintBeam(t) {
   ui.detail.textContent = `スプリント ${elapsed} ms`;
   pushHistory("finish", elapsed, []);
   log(`sprint ${elapsed} ms`);
+  syncWakeLock();
 }
 
 function onNotify(event) {
@@ -298,6 +665,7 @@ function onNotify(event) {
     ui.phase.textContent = String(msg.n);
     ui.detail.textContent = "カウントダウン";
     showTime(0);
+    syncWakeLock();
     return;
   }
   if (msg.ev === "go") {
@@ -306,14 +674,20 @@ function onNotify(event) {
     ui.phase.textContent = "GO";
     ui.detail.textContent = "合図。通過で停止します。";
     showTime(0);
+    syncWakeLock();
     return;
   }
   if (msg.ev === "foul") {
-    if (!run.foul) onSprintBeam(msg.t || 0);
+    if (run.foul) return;
+    markFoul();
     return;
   }
   if (msg.ev === "stop") {
+    run = freshRun();
+    showTime(0);
+    ui.phase.textContent = "スプリント待機";
     ui.detail.textContent = "スプリントを中止しました。";
+    syncWakeLock();
     return;
   }
   if (typeof msg.t === "number" && typeof msg.seq === "number") {
@@ -376,6 +750,7 @@ async function resetRun() {
   showTime(0);
   ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "ラップ待機";
   ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
+  syncWakeLock();
   if (rxChar && mode === "sprint") {
     try { await writeCmd("STOP"); } catch (err) { log(String(err)); }
   }
@@ -389,14 +764,30 @@ function setMode(next) {
   resetRun();
 }
 
+function csvCell(value) {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
 function exportCsv() {
   const rows = loadHistory();
-  const lines = ["at,mode,result,elapsedMs,laps"];
+  if (!rows.length) {
+    ui.detail.textContent = "記録がありません";
+    return;
+  }
+  const lines = ["at,athleteName,mode,distanceM,result,elapsedMs,laps"];
   for (const row of rows) {
     const laps = (row.laps || []).join(" ");
-    lines.push([row.at, row.mode, row.result, row.elapsedMs ?? "", laps].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","));
+    lines.push([
+      row.at,
+      row.athleteName,
+      row.mode,
+      row.distanceM ?? "",
+      row.result,
+      row.elapsedMs ?? "",
+      laps,
+    ].map(csvCell).join(","));
   }
-  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "speedgate-ble.csv";
@@ -404,22 +795,10 @@ function exportCsv() {
   URL.revokeObjectURL(a.href);
 }
 
-function installManifest() {
-  const icon = "data:image/svg+xml," + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#10140f"/><rect x="28" y="78" width="136" height="36" rx="8" fill="#d6ff3c"/></svg>`
-  );
-  const manifest = {
-    name: "SpeedGate BLE",
-    short_name: "SpeedGate",
-    start_url: ".",
-    display: "standalone",
-    background_color: "#10140f",
-    theme_color: "#10140f",
-    lang: "ja",
-    icons: [{ src: icon, sizes: "192x192", type: "image/svg+xml", purpose: "any" }],
-  };
-  document.getElementById("manifest").href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" }));
-}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") releaseWakeLock();
+  else syncWakeLock();
+});
 
 ui.connect.addEventListener("click", connect);
 ui.disconnect.addEventListener("click", disconnect);
@@ -429,6 +808,7 @@ ui.sprint.addEventListener("click", async () => {
   run.armed = true;
   ui.phase.textContent = "3";
   ui.detail.textContent = "カウントダウンを開始します。";
+  syncWakeLock();
   try { await writeCmd("SPRINT"); }
   catch (err) { log(String(err)); }
 });
@@ -436,9 +816,16 @@ ui.reset.addEventListener("click", () => { resetRun(); });
 ui.csv.addEventListener("click", exportCsv);
 ui.modeLap.addEventListener("click", () => setMode("lap"));
 ui.modeSprint.addEventListener("click", () => setMode("sprint"));
+ui.athleteAdd.addEventListener("click", addAthlete);
+ui.athleteDelete.addEventListener("click", deleteAthlete);
+ui.filterAthlete.addEventListener("change", renderAll);
+ui.filterMode.addEventListener("change", renderAll);
 
-installManifest();
-renderHistory();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+fillAthleteSelects();
+renderAll();
 setConnected(false);
 showTime(0);
 </script>
