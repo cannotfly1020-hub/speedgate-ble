@@ -10,7 +10,7 @@
 //
 // GATT
 //   Service 7a1e0001-5b3c-4d8e-9f21-6c0a4b8d2e10
-//   TX Notify 7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10  {"t":ms,"seq":n}
+//   TX Notify 7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10  {"t":ms,"seq":n} / {"ev":"beam","clear":bool,"t":ms}
 //   RX Write  7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10  BEEP / PING / SPRINT / STOP
 
 static const char *kDeviceName = "SpeedGate-BLE";
@@ -44,6 +44,12 @@ static uint32_t gLastAcceptMs = 0;
 static bool gHaveAccept = false;
 static bool gWaitingRelease = false;
 static int64_t gReleaseStartUs = 0;
+static bool gNeedBeamStatus = false;
+static bool gBeamStatusValid = false;
+static bool gLastBeamClear = true;
+static bool gBeamCandPending = false;
+static bool gBeamCandActive = false;
+static int64_t gBeamCandUs = 0;
 
 static char gCmd[24];
 static volatile bool gCmdReady = false;
@@ -116,6 +122,62 @@ static void notifyEvent(const char *ev, uint32_t tMs) {
   notifyJson(buf);
 }
 
+static bool currentBeamClear() {
+  bool active = false;
+  portENTER_CRITICAL(&gMux);
+  active = gLevelActive;
+  portEXIT_CRITICAL(&gMux);
+  return !active;
+}
+
+static void notifyBeamStatus(bool clear) {
+  char buf[80];
+  snprintf(buf, sizeof(buf), "{\"ev\":\"beam\",\"clear\":%s,\"t\":%lu}", clear ? "true" : "false",
+           static_cast<unsigned long>(nowMs()));
+  notifyJson(buf);
+  gLastBeamClear = clear;
+  gBeamStatusValid = true;
+  gBeamCandPending = false;
+}
+
+static void serviceBeamStatus() {
+  if (gNeedBeamStatus) {
+    gNeedBeamStatus = false;
+    if (gSubscribed) notifyBeamStatus(currentBeamClear());
+  }
+
+  bool active = false;
+  portENTER_CRITICAL(&gMux);
+  active = gLevelActive;
+  portEXIT_CRITICAL(&gMux);
+
+  const int64_t now = esp_timer_get_time();
+  if (!gBeamCandPending) {
+    const bool clear = !active;
+    if (gBeamStatusValid && clear != gLastBeamClear) {
+      gBeamCandPending = true;
+      gBeamCandActive = active;
+      gBeamCandUs = now;
+    }
+    return;
+  }
+  if (active != gBeamCandActive) {
+    gBeamCandPending = false;
+    return;
+  }
+  if ((now - gBeamCandUs) < static_cast<int64_t>(kDebounceMs) * 1000) return;
+
+  gBeamCandPending = false;
+  const bool clear = !gBeamCandActive;
+  if (!gBeamStatusValid || clear != gLastBeamClear) {
+    if (gSubscribed) notifyBeamStatus(clear);
+    else {
+      gLastBeamClear = clear;
+      gBeamStatusValid = true;
+    }
+  }
+}
+
 static void acceptBeam(int64_t edgeUs) {
   const uint32_t tMs = static_cast<uint32_t>(edgeUs / 1000);
   if (gHaveAccept && (tMs - gLastAcceptMs) < kMinGapMs) {
@@ -143,6 +205,8 @@ static void acceptBeam(int64_t edgeUs) {
 }
 
 static void serviceSensor() {
+  serviceBeamStatus();
+
   bool active = false;
   bool armed = false;
   int64_t edgeUs = 0;
@@ -352,6 +416,7 @@ static bool startBle() {
   gTx.setValue("{\"ev\":\"boot\"}");
   gTx.onSubscribe([](BLECharacteristic &chr, const BLEConnInfo &conn, uint16_t subValue) {
     gSubscribed = (subValue & 0x0001) != 0;
+    if (gSubscribed) gNeedBeamStatus = true;
     Serial.printf("[ble] subscribe %s value=0x%04X\n", conn.getAddress().toString().c_str(), subValue);
     (void)chr;
   });

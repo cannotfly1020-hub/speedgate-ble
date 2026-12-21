@@ -1,4 +1,4 @@
-const CACHE = "speedgate-ble-20261221-hist";
+const CACHE = "speedgate-ble-20261221-beam";
 const ASSETS = [
   "./",
   "./index.html",

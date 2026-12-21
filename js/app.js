@@ -26,6 +26,7 @@ import {
 
 const ui = {
   link: document.getElementById("link"),
+  beamStatus: document.getElementById("beamStatus"),
   phase: document.getElementById("phase"),
   time: document.getElementById("time"),
   detail: document.getElementById("detail"),
@@ -56,6 +57,7 @@ const ui = {
 let mode = "lap";
 let run = freshRun();
 let bleConnected = false;
+let beamClear = null;
 let wakeLock = null;
 
 function freshRun() {
@@ -72,8 +74,25 @@ function setLink(text, kind) {
   ui.link.className = "status" + (kind ? " " + kind : "");
 }
 
+function renderBeamStatus() {
+  if (!bleConnected || beamClear == null) {
+    ui.beamStatus.textContent = "光軸 —";
+    ui.beamStatus.className = "beam idle";
+    return;
+  }
+  if (beamClear) {
+    ui.beamStatus.textContent = "受光OK";
+    ui.beamStatus.className = "beam ok";
+    return;
+  }
+  ui.beamStatus.textContent = "遮光・ズレ";
+  ui.beamStatus.className = "beam bad";
+}
+
 function setConnected(on) {
   bleConnected = on;
+  if (!on) beamClear = null;
+  renderBeamStatus();
   ui.connect.disabled = on;
   ui.disconnect.disabled = !on;
   ui.beep.disabled = !on;
@@ -340,6 +359,11 @@ function handleNotify(msg) {
     syncWakeLock();
     return;
   }
+  if (msg.ev === "beam") {
+    beamClear = Boolean(msg.clear);
+    renderBeamStatus();
+    return;
+  }
   if (typeof msg.t === "number" && typeof msg.seq === "number") {
     if (mode === "sprint") onSprintBeam(msg.t);
     else onLapBeam(msg.t);
@@ -357,6 +381,8 @@ function handleConnection(state) {
     return;
   }
   setConnected(false);
+  beamClear = null;
+  renderBeamStatus();
   setLink(state.text, state.kind);
   if (state.detail) {
     ui.detail.textContent = state.detail;
