@@ -198,7 +198,7 @@ function renderHistory(rows) {
     const left = document.createElement("span");
     const right = document.createElement("span");
     const distance = row.distanceM == null || Number.isNaN(row.distanceM) ? "" : `  ${row.distanceM} m`;
-    left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "ラップ"}  ${row.result}${distance}`;
+    left.textContent = `${row.at}  ${row.athleteName}  ${row.mode === "sprint" ? "スプリント" : "スタート→ゴール"}  ${row.result}${distance}`;
     right.textContent = row.result === "foul" ? "—" : `${row.elapsedMs} ms`;
     li.append(left, right);
     ui.history.append(li);
@@ -235,6 +235,7 @@ function markFoul() {
   showTime(0);
   pushHistory("foul", 0, []);
   log("sprint foul");
+  ui.reset.classList.add("primary");
   syncWakeLock();
 }
 
@@ -248,24 +249,19 @@ function onLapBeam(t) {
     return;
   }
   const split = t - run.lastT;
-  const total = t - run.startT;
   run.lastT = t;
   if (!run.done) {
     run.done = true;
     run.laps.push(split);
     showTime(split);
     ui.phase.textContent = "ゴール";
-    ui.detail.textContent = `ゴール ${split} ms。以降の通過はラップです。`;
+    ui.detail.textContent = `ゴール ${split} ms。次を測るには計測リセットを押してください。`;
     pushHistory("finish", split, run.laps.slice());
     log(`lap finish ${split} ms`);
+    ui.reset.classList.add("primary");
     return;
   }
-  run.laps.push(split);
-  showTime(split);
-  ui.phase.textContent = "ラップ";
-  ui.detail.textContent = `ラップ ${split} ms / 合計 ${total} ms`;
-  pushHistory("lap", split, [split]);
-  log(`lap ${split} ms total ${total} ms`);
+  ui.detail.textContent = "計測済みです。次を測るには計測リセットを押してください。";
 }
 
 function onSprintBeam(t) {
@@ -281,6 +277,7 @@ function onSprintBeam(t) {
   ui.detail.textContent = `スプリント ${elapsed} ms`;
   pushHistory("finish", elapsed, []);
   log(`sprint ${elapsed} ms`);
+  ui.reset.classList.add("primary");
   syncWakeLock();
 }
 
@@ -367,6 +364,7 @@ async function resetRun() {
   showTime(0);
   ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "ラップ待機";
   ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
+  ui.reset.classList.remove("primary");
   syncWakeLock();
   if (isConnected() && mode === "sprint") {
     try { await writeCmd("STOP"); } catch (err) { log(String(err)); }
