@@ -1,5 +1,14 @@
-const CACHE = "speedgate-ble-20261221";
-const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
+const CACHE = "speedgate-ble-20261221-split";
+const ASSETS = [
+  "./",
+  "./index.html",
+  "./manifest.json",
+  "./icon.svg",
+  "./js/ble.js",
+  "./js/storage.js",
+  "./js/chart.js",
+  "./js/app.js",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
