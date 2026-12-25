@@ -35,6 +35,7 @@ import {
   refreshQueueAthletes,
   rememberBeamEvent,
   resetQueue,
+  setActiveIds,
   shouldIgnoreBeamEvent,
   undoLastRun,
 } from "./queue.js";
@@ -74,6 +75,12 @@ const ui = {
   queueUndo: document.getElementById("queueUndo"),
   queueSkip: document.getElementById("queueSkip"),
   queueReset: document.getElementById("queueReset"),
+  memberOpen: document.getElementById("memberOpen"),
+  memberSheet: document.getElementById("memberSheet"),
+  memberList: document.getElementById("memberList"),
+  memberAllOn: document.getElementById("memberAllOn"),
+  memberAllOff: document.getElementById("memberAllOff"),
+  memberApply: document.getElementById("memberApply"),
   toast: document.getElementById("toast"),
 };
 
@@ -84,6 +91,7 @@ let beamClear = null;
 let wakeLock = null;
 let queue = createQueue();
 let toastTimer = 0;
+let draftActiveIds = queue.activeIds.slice();
 
 function freshRun() {
   return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
@@ -218,15 +226,43 @@ function renderQueue() {
   if (athlete && ui.athleteSelect.value !== athlete.id) ui.athleteSelect.value = athlete.id;
 }
 
+function renderMemberList() {
+  ui.memberList.innerHTML = "";
+  if (!queue.roster.length) {
+    ui.memberList.textContent = "登録選手がいません。全員OFFと同じく未指定で計測します。";
+    return;
+  }
+  const active = new Set(draftActiveIds);
+  for (const athlete of queue.roster) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const on = active.has(athlete.id);
+    button.className = on ? "on" : "";
+    button.textContent = `${athlete.name}${athlete.number ? " #" + athlete.number : ""}`;
+    const state = document.createElement("span");
+    state.textContent = on ? "出席" : "欠席";
+    button.append(state);
+    button.addEventListener("click", () => {
+      if (active.has(athlete.id)) active.delete(athlete.id);
+      else active.add(athlete.id);
+      draftActiveIds = [...active];
+      renderMemberList();
+    });
+    ui.memberList.append(button);
+  }
+}
+
 function fillAthleteSelects() {
   const athletes = loadAthletes();
-  const current = ui.athleteSelect.value || GUEST_ID;
+  const current = ui.athleteSelect.value || (currentAthlete(queue) && currentAthlete(queue).id) || GUEST_ID;
   const filter = ui.filterAthlete.value || "all";
   ui.athleteSelect.innerHTML = "";
-  const guest = document.createElement("option");
-  guest.value = GUEST_ID;
-  guest.textContent = "ゲスト（未指定）";
-  ui.athleteSelect.append(guest);
+  for (const athlete of queue.athletes) {
+    const option = document.createElement("option");
+    option.value = athlete.id;
+    option.textContent = athlete.id === GUEST_ID ? "ゲスト（未指定）" : athleteLabel(athlete);
+    ui.athleteSelect.append(option);
+  }
   ui.filterAthlete.innerHTML = "";
   const all = document.createElement("option");
   all.value = "all";
@@ -237,14 +273,14 @@ function fillAthleteSelects() {
   guestFilter.textContent = "ゲスト（未指定）";
   ui.filterAthlete.append(guestFilter);
   for (const athlete of athletes) {
-    const option = document.createElement("option");
-    option.value = athlete.id;
-    option.textContent = athleteLabel(athlete);
-    ui.athleteSelect.append(option);
-    const filterOption = option.cloneNode(true);
+    const filterOption = document.createElement("option");
+    filterOption.value = athlete.id;
+    filterOption.textContent = athleteLabel(athlete);
     ui.filterAthlete.append(filterOption);
   }
-  ui.athleteSelect.value = [...ui.athleteSelect.options].some((opt) => opt.value === current) ? current : GUEST_ID;
+  ui.athleteSelect.value = [...ui.athleteSelect.options].some((opt) => opt.value === current)
+    ? current
+    : (ui.athleteSelect.options[0] && ui.athleteSelect.options[0].value) || GUEST_ID;
   ui.filterAthlete.value = [...ui.filterAthlete.options].some((opt) => opt.value === filter) ? filter : "all";
 }
 
@@ -256,10 +292,11 @@ function onAddAthlete() {
   }
   ui.athleteName.value = "";
   ui.athleteBib.value = "";
-  fillAthleteSelects();
   refreshQueueAthletes(queue);
+  fillAthleteSelects();
   ui.athleteSelect.value = result.athlete.id;
   jumpToAthlete(queue, result.athlete.id);
+  draftActiveIds = queue.activeIds.slice();
   renderQueue();
   ui.detail.textContent = `${athleteLabel(result.athlete)} を追加しました。`;
 }
@@ -270,9 +307,9 @@ function onDeleteAthlete() {
     ui.detail.textContent = "削除する選手を選んでください。";
     return;
   }
-  fillAthleteSelects();
   refreshQueueAthletes(queue);
-  ui.athleteSelect.value = GUEST_ID;
+  fillAthleteSelects();
+  draftActiveIds = queue.activeIds.slice();
   renderAll();
   ui.detail.textContent = "選手を削除しました。過去の記録はそのまま残ります。";
 }
@@ -568,11 +605,32 @@ function onQueueUndo() {
 }
 
 function onQueueReset() {
-  if (!confirm("順番と取消履歴をリセットしますか？選手の記録は残します。")) return;
+  if (!confirm("順番と取消履歴だけをリセットしますか？参加メンバーと選手の記録は残します。")) return;
   resetQueue(queue, { clearRuns: false });
   prepareNextRun();
   renderQueue();
-  ui.detail.textContent = "順番を先頭に戻しました。";
+  ui.detail.textContent = "順番を先頭に戻しました。参加メンバーはそのままです。";
+}
+
+function onMemberOpen() {
+  draftActiveIds = queue.activeIds.slice();
+  ui.memberSheet.hidden = !ui.memberSheet.hidden;
+  if (!ui.memberSheet.hidden) renderMemberList();
+}
+
+function onMemberAll(on) {
+  draftActiveIds = on ? queue.roster.map((row) => row.id) : [];
+  renderMemberList();
+}
+
+function onMemberApply() {
+  setActiveIds(queue, draftActiveIds);
+  fillAthleteSelects();
+  prepareNextRun();
+  renderQueue();
+  ui.detail.textContent = queue.athletes[0] && queue.athletes[0].id === GUEST_ID && queue.roster.length
+    ? "全員OFFのため、未指定で計測します。"
+    : "今日の参加メンバーで順番を組み直しました。";
 }
 
 function onAthleteSelectChange() {
@@ -619,12 +677,17 @@ ui.queuePrev.addEventListener("click", onQueuePrev);
 ui.queueUndo.addEventListener("click", onQueueUndo);
 ui.queueSkip.addEventListener("click", onQueueSkip);
 ui.queueReset.addEventListener("click", onQueueReset);
+ui.memberOpen.addEventListener("click", onMemberOpen);
+ui.memberAllOn.addEventListener("click", () => onMemberAll(true));
+ui.memberAllOff.addEventListener("click", () => onMemberAll(false));
+ui.memberApply.addEventListener("click", onMemberApply);
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 fillAthleteSelects();
 renderAll();
+renderMemberList();
 setConnected(false);
 showTime(0);
 

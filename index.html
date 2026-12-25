@@ -69,11 +69,39 @@
   .queue-board .next, .queue-board .meta { color: var(--muted); margin-top: 4px; }
   .queue-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 8px;
-    margin: 12px 0;
+    margin: 8px 0 12px;
   }
   .queue-actions button { min-height: 56px; }
+  .queue-tools {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 0 0 12px;
+  }
+  .member-sheet {
+    margin: 0 0 12px;
+    padding: 12px;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .member-sheet[hidden] { display: none; }
+  .member-list { display: grid; gap: 8px; margin: 8px 0; }
+  .member-list button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 12px;
+    min-height: 48px;
+  }
+  .member-list button.on { outline: 2px solid var(--lime); }
+  .history-panel { margin-top: 8px; }
+  .history-scroll {
+    max-height: 280px;
+    overflow: auto;
+  }
   #toast {
     position: fixed;
     left: 50%;
@@ -195,7 +223,15 @@
     .lead { grid-template-columns: 1fr 1fr; }
     .lead #connect { grid-column: 1 / -1; }
     .tail { grid-template-columns: 1fr; }
-    .queue-actions { grid-template-columns: 1fr; }
+    .queue-actions {
+      grid-template-columns: repeat(3, 1fr);
+      position: sticky;
+      bottom: 0;
+      z-index: 10;
+      padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+      background: var(--bg);
+    }
+    .queue-tools { grid-template-columns: 1fr 1fr; }
   }
   @media (max-width: 360px) {
     .compact { grid-template-columns: 1fr; }
@@ -224,6 +260,24 @@
     <div class="now" id="queueNow">NOW: 未指定（1本目）</div>
     <div class="next" id="queueNext">NEXT: —</div>
     <div class="meta" id="queueMeta">直前 —　ベスト —</div>
+  </section>
+
+  <div class="queue-actions">
+    <button id="queuePrev" type="button">戻る</button>
+    <button id="queueUndo" type="button">直前取消</button>
+    <button id="queueSkip" type="button">スキップ</button>
+  </div>
+  <div class="queue-tools">
+    <button id="memberOpen" type="button">参加メンバー</button>
+    <button id="queueReset" type="button">順番リセット</button>
+  </div>
+  <section class="member-sheet" id="memberSheet" hidden>
+    <div class="queue-tools">
+      <button id="memberAllOn" type="button">全員ON</button>
+      <button id="memberAllOff" type="button">全員OFF</button>
+    </div>
+    <div class="member-list" id="memberList"></div>
+    <button id="memberApply" type="button">今日のメンバーだけ入替</button>
   </section>
 
   <div class="modes">
@@ -265,37 +319,32 @@
     </details>
   </section>
 
-  <h2>履歴と推移</h2>
-  <div class="filters">
-    <div>
-      <label for="filterAthlete">選手フィルタ</label>
-      <select id="filterAthlete"></select>
+  <details class="history-panel">
+    <summary>履歴と推移</summary>
+    <div class="history-scroll">
+      <div class="filters">
+        <div>
+          <label for="filterAthlete">選手フィルタ</label>
+          <select id="filterAthlete"></select>
+        </div>
+        <div>
+          <label for="filterMode">モードフィルタ</label>
+          <select id="filterMode">
+            <option value="all">すべて</option>
+            <option value="lap">スタート→ゴール</option>
+            <option value="sprint">スプリント</option>
+          </select>
+        </div>
+      </div>
+      <div class="history-bar">
+        <div class="stats" id="stats">ベスト — 平均 — 件数 0</div>
+        <button id="clearHistory" type="button">全消去</button>
+      </div>
+      <svg id="trendChart" viewBox="0 0 640 220" role="img" aria-label="直近記録の推移"></svg>
+      <p class="chart-note" id="chartNote"></p>
+      <ol id="history" class="history"></ol>
     </div>
-    <div>
-      <label for="filterMode">モードフィルタ</label>
-      <select id="filterMode">
-        <option value="all">すべて</option>
-        <option value="lap">スタート→ゴール</option>
-        <option value="sprint">スプリント</option>
-      </select>
-    </div>
-  </div>
-  <div class="history-bar">
-    <div class="stats" id="stats">ベスト — 平均 — 件数 0</div>
-    <button id="clearHistory" type="button">全消去</button>
-  </div>
-  <svg id="trendChart" viewBox="0 0 640 220" role="img" aria-label="直近記録の推移"></svg>
-  <p class="chart-note" id="chartNote"></p>
-  <ol id="history" class="history"></ol>
-
-  <div class="queue-actions">
-    <button id="queuePrev" type="button">戻る</button>
-    <button id="queueUndo" type="button">直前取消</button>
-    <button id="queueSkip" type="button">スキップ</button>
-  </div>
-  <div class="actions">
-    <button id="queueReset" type="button">順番リセット</button>
-  </div>
+  </details>
 
   <div class="actions tail">
     <button id="disconnect" type="button" disabled>切断</button>

@@ -38,31 +38,69 @@ function saveQueueState(state) {
     undoStack: state.undoStack,
     lastSeq: state.lastSeq,
     lastEventAt: state.lastEventAt,
+    activeIds: Array.isArray(state.activeIds) ? state.activeIds : [],
   }));
 }
 
-export function loadQueueAthletes() {
-  const rows = loadAthletes().map(normalizeAthlete);
-  return rows.length ? rows : [guestAthlete()];
+function defaultActiveIds(roster) {
+  return roster.map((row) => row.id);
 }
 
-export function persistQueueAthletes(athletes) {
-  const registered = athletes.filter((row) => row.id !== GUEST_ID).map((row) => ({
+function resolveActiveIds(savedIds, roster) {
+  if (!Array.isArray(savedIds)) return defaultActiveIds(roster);
+  const known = new Set(roster.map((row) => row.id));
+  return savedIds.filter((id) => known.has(id));
+}
+
+function buildActiveAthletes(roster, activeIds) {
+  const allowed = new Set(activeIds);
+  const active = roster.filter((row) => allowed.has(row.id));
+  return active.length ? active : [guestAthlete()];
+}
+
+function findAthlete(queue, athleteId) {
+  return (queue.roster || []).find((row) => row.id === athleteId)
+    || (queue.athletes || []).find((row) => row.id === athleteId)
+    || null;
+}
+
+function rebuildActiveQueue(queue, preferredId) {
+  queue.athletes = buildActiveAthletes(queue.roster, queue.activeIds);
+  if (preferredId) {
+    const index = queue.athletes.findIndex((row) => row.id === preferredId);
+    if (index >= 0) {
+      queue.cursor = index;
+      return;
+    }
+  }
+  if (queue.cursor > queue.athletes.length) queue.cursor = queue.athletes.length;
+  if (queue.cursor < 0) queue.cursor = 0;
+}
+
+export function loadRoster() {
+  return loadAthletes().map(normalizeAthlete);
+}
+
+export function persistRoster(roster) {
+  saveAthletes((roster || []).filter((row) => row.id !== GUEST_ID).map((row) => ({
     id: row.id,
     name: row.name,
     bib: row.bib || row.number || "",
     number: row.number || row.bib || "",
     runs: row.runs || [],
-  }));
-  saveAthletes(registered);
+  })));
 }
 
 export function createQueue() {
-  const athletes = loadQueueAthletes();
+  const roster = loadRoster();
   const saved = loadQueueState();
+  const activeIds = resolveActiveIds(saved.activeIds, roster);
+  const athletes = buildActiveAthletes(roster, activeIds);
   const cursor = Number.isInteger(saved.cursor) ? saved.cursor : 0;
   return {
+    roster,
     athletes,
+    activeIds,
     cursor: Math.max(0, Math.min(cursor, athletes.length)),
     undoStack: Array.isArray(saved.undoStack) ? saved.undoStack : [],
     lastSeq: saved.lastSeq == null ? null : saved.lastSeq,
@@ -71,20 +109,45 @@ export function createQueue() {
 }
 
 export function saveQueue(queue) {
-  persistQueueAthletes(queue.athletes);
+  persistRoster(queue.roster);
   saveQueueState(queue);
 }
 
 export function refreshQueueAthletes(queue) {
-  const previous = new Map(queue.athletes.map((row) => [row.id, row]));
-  const next = loadQueueAthletes().map((row) => {
+  const previous = new Map((queue.roster || []).map((row) => [row.id, row]));
+  const previousIds = new Set(previous.keys());
+  queue.roster = loadRoster().map((row) => {
     const old = previous.get(row.id);
     return old ? { ...row, runs: old.runs || row.runs || [] } : row;
   });
-  queue.athletes = next;
-  if (queue.cursor > next.length) queue.cursor = next.length;
+  const known = new Set(queue.roster.map((row) => row.id));
+  const kept = (queue.activeIds || []).filter((id) => known.has(id));
+  const added = queue.roster.filter((row) => !previousIds.has(row.id)).map((row) => row.id);
+  queue.activeIds = kept.concat(added);
+  const current = currentAthlete(queue);
+  rebuildActiveQueue(queue, current && current.id);
   saveQueue(queue);
   return queue;
+}
+
+export function setActiveIds(queue, ids) {
+  const current = currentAthlete(queue);
+  const known = new Set(queue.roster.map((row) => row.id));
+  queue.activeIds = (ids || []).filter((id) => known.has(id));
+  rebuildActiveQueue(queue, current && current.id);
+  saveQueue(queue);
+  return queue;
+}
+
+export function toggleActiveId(queue, athleteId) {
+  const next = new Set(queue.activeIds || []);
+  if (next.has(athleteId)) next.delete(athleteId);
+  else next.add(athleteId);
+  return setActiveIds(queue, [...next]);
+}
+
+export function setAllActive(queue, on) {
+  return setActiveIds(queue, on ? defaultActiveIds(queue.roster) : []);
 }
 
 export function currentAthlete(queue) {
@@ -162,9 +225,10 @@ export function moveCursor(queue, delta) {
 export function undoLastRun(queue) {
   const last = queue.undoStack.pop();
   if (!last) return { ok: false, reason: "empty" };
-  const athlete = queue.athletes.find((row) => row.id === last.athleteId);
+  const athlete = findAthlete(queue, last.athleteId);
   if (athlete && athlete.runs.length) athlete.runs.pop();
   queue.cursor = last.prevCursor;
+  if (queue.cursor > queue.athletes.length) queue.cursor = queue.athletes.length;
   saveQueue(queue);
   return { ok: true, undone: last };
 }
@@ -175,6 +239,7 @@ export function resetQueue(queue, { clearRuns = false } = {}) {
   queue.lastSeq = null;
   queue.lastEventAt = 0;
   if (clearRuns) {
+    for (const athlete of queue.roster) athlete.runs = [];
     for (const athlete of queue.athletes) athlete.runs = [];
   }
   saveQueue(queue);
