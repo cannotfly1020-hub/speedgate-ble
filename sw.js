@@ -1,10 +1,12 @@
-const CACHE = "speedgate-ble-20261225-queue-v5";
+const CACHE = "speedgate-ble-20261225-queue-v10";
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./icon.svg",
   "./js/ble.js",
+  "./js/lane-seq.js",
+  "./js/split-gate.js",
   "./js/storage.js",
   "./js/chart.js",
   "./js/queue.js",

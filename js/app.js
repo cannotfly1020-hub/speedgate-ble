@@ -1,11 +1,15 @@
 import {
   connect,
+  connectLane,
   disconnect,
+  disconnectLane,
   isConnected,
+  isLaneConnected,
   setConnectionListener,
   setLogListener,
   setNotifyListener,
   writeCmd,
+  resetLaneSeq,
 } from "./ble.js";
 import { renderChart } from "./chart.js";
 import {
@@ -28,13 +32,17 @@ import {
   athleteLastRun,
   createQueue,
   currentAthlete,
+  ensureLaneAssigned,
+  formatQueueBoard,
   jumpToAthlete,
   moveCursor,
   nextAthlete,
   recordQueueRun,
+  recordSplitGateRun,
   refreshQueueAthletes,
   rememberBeamEvent,
   resetQueue,
+  saveQueue,
   setActiveIds,
   shouldIgnoreBeamEvent,
   undoLastRun,
@@ -51,6 +59,30 @@ import {
   cueStatusMessage,
   isStartCueGuarded,
 } from "./cue.js";
+import {
+  resetLaneSeqState,
+  resolveSeqStatus,
+  seqToast,
+  shouldDropSeq,
+} from "./lane-seq.js";
+import {
+  SPLIT_GATE_TIMEOUT_MS,
+  applySplitBeam,
+  createSplitSession,
+  isSplitGateActive,
+  isSplitRunning,
+  normalizeGateMode,
+  timeoutSplitSession,
+} from "./split-gate.js";
+
+function normalizeLane(raw, fallback = "A") {
+  const fallbackText = fallback == null ? "" : String(fallback).trim().toUpperCase();
+  const fallbackLane = fallbackText === "A" || fallbackText === "B" ? fallbackText : "A";
+  if (raw == null) return fallbackLane;
+  const text = String(raw).trim().toUpperCase();
+  if (text === "A" || text === "B") return text;
+  return fallbackLane;
+}
 
 const ui = {
   link: document.getElementById("link"),
@@ -61,7 +93,9 @@ const ui = {
   history: document.getElementById("history"),
   log: document.getElementById("log"),
   connect: document.getElementById("connect"),
+  connectB: document.getElementById("connectB"),
   disconnect: document.getElementById("disconnect"),
+  disconnectB: document.getElementById("disconnectB"),
   beep: document.getElementById("beep"),
   sprint: document.getElementById("sprint"),
   reset: document.getElementById("reset"),
@@ -69,6 +103,8 @@ const ui = {
   clearHistory: document.getElementById("clearHistory"),
   modeLap: document.getElementById("modeLap"),
   modeSprint: document.getElementById("modeSprint"),
+  gateDual: document.getElementById("gateDual"),
+  gateSplit: document.getElementById("gateSplit"),
   athleteSelect: document.getElementById("athleteSelect"),
   athleteName: document.getElementById("athleteName"),
   athleteBib: document.getElementById("athleteBib"),
@@ -102,7 +138,10 @@ const ui = {
 };
 
 let mode = "lap";
-let run = freshRun();
+let gateMode = "dual_lane";
+let splitSession = createSplitSession();
+let splitTimer = 0;
+let runByLane = { A: freshRun(), B: freshRun() };
 let bleConnected = false;
 let beamClear = null;
 let wakeLock = null;
@@ -110,9 +149,30 @@ let queue = createQueue();
 let toastTimer = 0;
 let draftActiveIds = queue.activeIds.slice();
 let lastStartCueAt = 0;
+let lastSeqByLane = {
+  A: queue.lastSeqByLane && queue.lastSeqByLane.A != null ? queue.lastSeqByLane.A : (queue.lastSeq ?? null),
+  B: queue.lastSeqByLane && queue.lastSeqByLane.B != null ? queue.lastSeqByLane.B : null,
+};
 
 function freshRun() {
-  return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
+  return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false, athleteId: null };
+}
+
+function runOf(lane = "A") {
+  return runByLane[normalizeLane(lane, "A")];
+}
+
+function occupiedToast(lane) {
+  return `レーン ${normalizeLane(lane, "A")} の選手が他レーンと重なるため進めません。`;
+}
+
+function pinLaneAthlete(lane) {
+  const id = normalizeLane(lane, "A");
+  if (id === "B") ensureLaneAssigned(queue, "B");
+  const athlete = currentAthlete(queue, id);
+  const run = runOf(id);
+  if (athlete) run.athleteId = athlete.id;
+  return athlete;
 }
 
 function log(line) {
@@ -140,15 +200,64 @@ function renderBeamStatus() {
   ui.beamStatus.className = "beam bad";
 }
 
+function renderLaneButtons() {
+  const aOn = isConnected();
+  const bOn = isLaneConnected("B");
+  ui.connect.disabled = aOn;
+  ui.disconnect.disabled = !aOn;
+  if (ui.connectB) ui.connectB.disabled = bOn;
+  if (ui.disconnectB) ui.disconnectB.disabled = !bOn;
+  ui.beep.disabled = !aOn;
+  ui.sprint.disabled = !aOn || mode !== "sprint";
+}
+
+function linkText() {
+  const aOn = isConnected();
+  const bOn = isLaneConnected("B");
+  if (aOn && bOn) return "A/B 接続中";
+  if (aOn) return "接続中";
+  if (bOn) return "B 接続中";
+  return "未接続";
+}
+
 function setConnected(on) {
-  bleConnected = on;
-  if (!on) beamClear = null;
+  bleConnected = Boolean(on) || isConnected() || isLaneConnected("B");
+  if (!bleConnected) beamClear = null;
   renderBeamStatus();
-  ui.connect.disabled = on;
-  ui.disconnect.disabled = !on;
-  ui.beep.disabled = !on;
-  ui.sprint.disabled = !on || mode !== "sprint";
+  renderLaneButtons();
   syncWakeLock();
+}
+
+function splitActive() {
+  return isSplitGateActive(gateMode, mode);
+}
+
+function clearSplitTimer() {
+  if (splitTimer) {
+    clearTimeout(splitTimer);
+    splitTimer = 0;
+  }
+}
+
+function discardSplitSession() {
+  clearSplitTimer();
+  splitSession = createSplitSession();
+}
+
+function armSplitTimer() {
+  clearSplitTimer();
+  splitTimer = setTimeout(() => {
+    splitTimer = 0;
+    const timed = timeoutSplitSession(splitSession, performance.now(), SPLIT_GATE_TIMEOUT_MS);
+    if (!timed.expired) return;
+    splitSession = timed.session;
+    runByLane.A = freshRun();
+    ui.phase.textContent = "スタート→ゴール待機";
+    showTime(0);
+    showToast("区間計測がタイムアウトしたので、未完了のスタートを破棄しました。");
+    log("split timeout");
+    renderQueue();
+  }, SPLIT_GATE_TIMEOUT_MS);
 }
 
 function formatSec(ms) {
@@ -164,7 +273,10 @@ function showTime(ms) {
 }
 
 function sprintInProgress() {
-  return mode === "sprint" && run.armed && !run.done && !run.foul;
+  return mode === "sprint" && ["A", "B"].some((lane) => {
+    const run = runOf(lane);
+    return run.armed && !run.done && !run.foul;
+  });
 }
 
 function shouldHoldWakeLock() {
@@ -267,16 +379,12 @@ function onToggleMute() {
 
 function renderQueue() {
   const athlete = currentAthlete(queue);
-  const upcoming = nextAthlete(queue);
-  if (!athlete) {
-    ui.queueNow.textContent = "NOW: 完了";
-    ui.queueNext.textContent = "NEXT: —";
-  } else {
-    const runNo = (athlete.runs ? athlete.runs.length : 0) + 1;
-    const number = athlete.number || athlete.bib;
-    ui.queueNow.textContent = `NOW: ${athlete.name}${number ? " #" + number : ""}（${runNo}本目）`;
-    ui.queueNext.textContent = upcoming ? `NEXT: ${upcoming.name}` : "NEXT: —";
-  }
+  const board = formatQueueBoard(queue, {
+    bConnected: isLaneConnected("B"),
+    gateMode: splitActive() ? "split_gate" : "dual_lane",
+  });
+  ui.queueNow.textContent = board.now;
+  ui.queueNext.textContent = board.next;
   const focus = athlete || queue.athletes[Math.max(0, queue.cursor - 1)] || queue.athletes[0];
   const last = athleteLastRun(focus);
   const best = athleteBestMs(focus);
@@ -284,7 +392,7 @@ function renderQueue() {
   const bestText = best == null ? "—" : formatSec(best);
   ui.queueMeta.textContent = `直前 ${lastText}　ベスト ${bestText}`;
   ui.queuePrev.disabled = queue.cursor <= 0;
-  ui.queueUndo.disabled = queue.undoStack.length === 0;
+  ui.queueUndo.disabled = !queue.undoStack.some((entry) => !entry.lane || entry.lane === "A");
   ui.queueSkip.disabled = queue.cursor >= queue.athletes.length;
   if (athlete && ui.athleteSelect.value !== athlete.id) ui.athleteSelect.value = athlete.id;
 }
@@ -417,8 +525,25 @@ function renderAll() {
   renderQueue();
 }
 
-function pushHistory(result, elapsedMs, laps, seq) {
-  const athlete = currentAthlete(queue) || selectedAthlete(ui.athleteSelect.value);
+function pushHistory(result, elapsedMs, laps, seq, lane = "A") {
+  const id = normalizeLane(lane, "A");
+  const run = runOf(id);
+  const athlete = (run.athleteId && queue.athletes.find((row) => row.id === run.athleteId))
+    || currentAthlete(queue, id)
+    || (id === "A" ? selectedAthlete(ui.athleteSelect.value) : null);
+  if (!athlete) return { ok: false, reason: "complete" };
+  const queued = recordQueueRun(queue, {
+    result,
+    elapsedMs,
+    mode,
+    distanceM: currentDistance(),
+    seq,
+    athleteId: athlete.id,
+  }, id);
+  if (!queued.ok) {
+    if (queued.reason === "occupied") showToast(occupiedToast(id));
+    return queued;
+  }
   const saved = appendHistory({
     athleteId: athlete.id,
     athleteName: athlete.name,
@@ -428,44 +553,42 @@ function pushHistory(result, elapsedMs, laps, seq) {
     elapsedMs,
     laps: laps || [],
   });
-  const queued = recordQueueRun(queue, {
-    result,
-    elapsedMs,
-    mode,
-    distanceM: currentDistance(),
-    historyId: saved && saved.id,
-    seq,
-  });
+  if (saved && saved.id && queued.entry) queued.entry.historyId = saved.id;
+  saveQueue(queue);
   renderAll();
   return queued;
 }
 
-function prepareNextRun() {
-  run = freshRun();
+function prepareNextRun(lane = "A") {
+  runByLane[normalizeLane(lane, "A")] = freshRun();
   ui.reset.classList.remove("primary");
   syncWakeLock();
 }
 
-function markFoul() {
+function markFoul(lane = "A") {
+  const id = normalizeLane(lane, "A");
+  const run = runOf(id);
   if (run.foul) return;
   run.foul = true;
   run.done = true;
   ui.phase.textContent = "フライング";
   ui.detail.textContent = "合図の前にビームが切れました。スキップか再計測できます。";
   showTime(0);
-  pushHistory("foul", 0, []);
+  pushHistory("foul", 0, [], null, id);
   log("sprint foul");
   ui.reset.classList.add("primary");
   cueFeedback();
   syncWakeLock();
 }
 
-function onLapBeam(t, seq) {
-  if (!currentAthlete(queue)) {
-    ui.detail.textContent = "順番は完了しています。戻るか順番リセットしてください。";
-    return;
-  }
+function onLapBeam(t, seq, lane = "A") {
+  const id = normalizeLane(lane, "A");
+  const run = runOf(id);
   if (run.startT == null) {
+    if (!pinLaneAthlete(id)) {
+      ui.detail.textContent = "順番は完了しています。戻るか順番リセットしてください。";
+      return;
+    }
     run.startT = t;
     run.lastT = t;
     ui.phase.textContent = "計測中";
@@ -480,44 +603,130 @@ function onLapBeam(t, seq) {
     run.laps.push(split);
     showTime(split);
     ui.phase.textContent = "ゴール";
-    const queued = pushHistory("finish", split, run.laps.slice(), seq);
-    const nextName = queued.complete ? "完了" : (currentAthlete(queue) && currentAthlete(queue).name) || "—";
+    const queued = pushHistory("finish", split, run.laps.slice(), seq, id);
+    if (!queued.ok) {
+      run.done = false;
+      run.laps.pop();
+      return;
+    }
+    const nextName = queued.complete ? "完了" : (currentAthlete(queue, id) && currentAthlete(queue, id).name) || "—";
     ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。NEXT: ${nextName}`;
     log(`lap finish ${split} ms`);
     cueFeedback();
     announceGoalCue();
-    prepareNextRun();
+    prepareNextRun(id);
     ui.phase.textContent = queued.complete ? "完了" : "スタート→ゴール待機";
     return;
   }
   ui.detail.textContent = "計測済みです。次を測るには計測リセットを押してください。";
 }
 
-function onSprintBeam(t, seq) {
+function onSprintBeam(t, seq, lane = "A") {
+  const id = normalizeLane(lane, "A");
+  const run = runOf(id);
   if (!run.armed || run.foul || run.done) return;
-  if (!currentAthlete(queue)) {
+  if (!run.athleteId && !pinLaneAthlete(id)) {
     ui.detail.textContent = "順番は完了しています。戻るか順番リセットしてください。";
     return;
   }
   if (run.goT == null) {
-    markFoul();
+    markFoul(id);
     return;
   }
   const elapsed = t - run.goT;
   run.done = true;
   showTime(elapsed);
   ui.phase.textContent = "ゴール";
-  const queued = pushHistory("finish", elapsed, [], seq);
-  const nextName = queued.complete ? "完了" : (currentAthlete(queue) && currentAthlete(queue).name) || "—";
+  const queued = pushHistory("finish", elapsed, [], seq, id);
+  if (!queued.ok) {
+    run.done = false;
+    return;
+  }
+  const nextName = queued.complete ? "完了" : (currentAthlete(queue, id) && currentAthlete(queue, id).name) || "—";
   ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})。NEXT: ${nextName}`;
   log(`sprint ${elapsed} ms`);
   cueFeedback();
   announceGoalCue();
-  prepareNextRun();
+  prepareNextRun(id);
   ui.phase.textContent = queued.complete ? "完了" : "スプリント待機";
 }
 
+function onSplitBeam(msg, recvMs) {
+  const athlete = currentAthlete(queue, "A");
+  const result = applySplitBeam(splitSession, {
+    lane: msg.lane,
+    recvMs,
+    espT: msg.t,
+    seq: msg.seq,
+    athleteId: athlete && athlete.id,
+  });
+  splitSession = result.session;
+  if (result.timedOut && result.action !== "timeout-start" && result.action !== "timeout-ignore-b") {
+    showToast("区間計測がタイムアウトしたので、未完了のスタートを破棄しました。");
+  }
+  if (result.action === "start" || result.action === "timeout-start") {
+    const pinned = currentAthlete(queue, "A");
+    if (pinned) runByLane.A.athleteId = pinned.id;
+    runByLane.A.startT = recvMs;
+    ui.phase.textContent = "計測中";
+    showTime(0);
+    showToast(result.toast);
+    log(`split start recv=${Math.round(recvMs)} espT=${msg.t} athlete=${result.session.athleteId}`);
+    armSplitTimer();
+    return;
+  }
+  if (result.action === "finish") {
+    clearSplitTimer();
+    const elapsed = result.elapsedMs;
+    showTime(elapsed);
+    ui.phase.textContent = "ゴール";
+    const queued = recordSplitGateRun(queue, {
+      result: "finish",
+      elapsedMs: elapsed,
+      mode,
+      distanceM: currentDistance(),
+      seq: msg.seq,
+      athleteId: result.athleteId,
+    });
+    if (!queued.ok) {
+      if (queued.reason === "occupied") showToast(occupiedToast("A"));
+      else showToast("順番は完了しています。戻るか順番リセットしてください。");
+      ui.phase.textContent = "スタート→ゴール待機";
+      runByLane.A = freshRun();
+      return;
+    }
+    const saved = appendHistory({
+      athleteId: queued.athlete.id,
+      athleteName: queued.athlete.name,
+      mode,
+      distanceM: currentDistance(),
+      result: "finish",
+      elapsedMs: elapsed,
+      laps: [Math.round(elapsed)],
+    });
+    if (saved && saved.id && queued.entry) queued.entry.historyId = saved.id;
+    saveQueue(queue);
+    renderAll();
+    const nextName = queued.complete ? "完了" : (currentAthlete(queue, "A") && currentAthlete(queue, "A").name) || "—";
+    ui.detail.textContent = `ゴール ${formatSec(elapsed)} (${formatMs(elapsed)})。NEXT: ${nextName}`;
+    log(`split finish ${Math.round(elapsed)} ms recvA=${Math.round(result.startRecvMs)} recvB=${Math.round(result.finishRecvMs)} espA=${result.startEspT} espB=${result.finishEspT}`);
+    cueFeedback();
+    announceGoalCue();
+    prepareNextRun("A");
+    ui.phase.textContent = queued.complete ? "完了" : "スタート→ゴール待機";
+    return;
+  }
+  if (result.toast) showToast(result.toast);
+  if (result.timedOut) {
+    runByLane.A = freshRun();
+    ui.phase.textContent = "スタート→ゴール待機";
+    showTime(0);
+  }
+  log(`split ${result.action} lane=${msg.lane} seq=${msg.seq}`);
+}
+
 function handleNotify(msg) {
+  const recvMs = performance.now();
   if (msg.parseError) {
     ui.detail.textContent = "JSON を解釈できません。MTU 不足で途中までしか届いていない可能性があります。";
     return;
@@ -527,6 +736,8 @@ function handleNotify(msg) {
     return;
   }
   if (msg.ev === "beep") return;
+  const lane = normalizeLane(msg.lane, "A");
+  const run = runOf(lane);
   if (msg.ev === "tick") {
     ui.phase.textContent = String(msg.n);
     ui.detail.textContent = "カウントダウン";
@@ -537,6 +748,7 @@ function handleNotify(msg) {
   if (msg.ev === "go") {
     run.goT = msg.t;
     run.armed = true;
+    pinLaneAthlete(lane);
     ui.phase.textContent = "GO";
     ui.detail.textContent = "合図。通過で停止します。";
     showTime(0);
@@ -545,11 +757,11 @@ function handleNotify(msg) {
   }
   if (msg.ev === "foul") {
     if (run.foul) return;
-    markFoul();
+    markFoul(lane);
     return;
   }
   if (msg.ev === "stop") {
-    run = freshRun();
+    runByLane[lane] = freshRun();
     showTime(0);
     ui.phase.textContent = "スプリント待機";
     ui.detail.textContent = "スプリントを中止しました。";
@@ -561,33 +773,82 @@ function handleNotify(msg) {
     renderBeamStatus();
     return;
   }
+  if (msg.ev === "boot") {
+    resetLaneSeqState(lastSeqByLane, lane);
+    resetLaneSeq(lane);
+    if (!queue.lastSeqByLane) queue.lastSeqByLane = { A: null, B: null };
+    queue.lastSeqByLane[lane] = null;
+    if (lane === "A") queue.lastSeq = null;
+    saveQueue(queue);
+    log(`boot lane=${lane}`);
+    if (splitActive() && isSplitRunning(splitSession)) {
+      discardSplitSession();
+      runByLane.A = freshRun();
+      ui.phase.textContent = "スタート→ゴール待機";
+      showTime(0);
+    }
+    showToast(`レーン ${lane} を再起動しました。`);
+    renderQueue();
+    return;
+  }
   if (typeof msg.t === "number" && typeof msg.seq === "number") {
-    const recordable = mode === "sprint" ? Boolean(run.armed && !run.foul && !run.done) : run.startT != null && !run.done;
-    const gate = shouldIgnoreBeamEvent(queue, msg.seq, { recordable });
+    const split = splitActive();
+    const recordable = split
+      ? Boolean(lane === "B" && isSplitRunning(splitSession))
+      : mode === "sprint" ? Boolean(run.armed && !run.foul && !run.done) : run.startT != null && !run.done;
+    const status = resolveSeqStatus(lastSeqByLane[lane], msg.seq, msg.seqStatus);
+    if (status === "gap" || status === "reorder" || status === "duplicate") {
+      const text = seqToast(lane, msg.seq, status);
+      if (text) showToast(text);
+      log(`lane ${lane} seq=${msg.seq} (${status})`);
+    }
+    if (shouldDropSeq(status)) return;
+    const gate = shouldIgnoreBeamEvent(queue, msg.seq, {
+      recordable,
+      lastSeq: lastSeqByLane[lane],
+      lastEventAt: queue.lastEventAtByLane ? queue.lastEventAtByLane[lane] : 0,
+    });
     if (gate.ignore) {
-      log(`ignore beam seq=${msg.seq} (${gate.reason})`);
+      log(`ignore beam lane=${lane} seq=${msg.seq} (${gate.reason})`);
+      if (gate.reason === "duplicate-seq") showToast(seqToast(lane, msg.seq, "duplicate"));
       return;
     }
-    rememberBeamEvent(queue, msg.seq, { recordable });
-    if (mode === "sprint") onSprintBeam(msg.t, msg.seq);
-    else onLapBeam(msg.t, msg.seq);
+    lastSeqByLane[lane] = msg.seq;
+    rememberBeamEvent(queue, msg.seq, { recordable, lane });
+    if (split) onSplitBeam(msg, recvMs);
+    else if (mode === "sprint") onSprintBeam(msg.t, msg.seq, lane);
+    else onLapBeam(msg.t, msg.seq, lane);
+    renderQueue();
   }
 }
 
 function handleConnection(state) {
+  const lane = normalizeLane(state.lane, "A");
   if (state.phase === "selecting") {
-    setLink(state.text);
+    setLink(lane === "B" ? "B 選択中" : state.text);
+    return;
+  }
+  if (lane === "B") {
+    setConnected(isConnected());
+    setLink(state.connected ? linkText() : (isConnected() || isLaneConnected("B") ? linkText() : state.text), state.connected ? "ok" : state.kind);
+    renderQueue();
+    if (state.detail && !splitActive()) ui.detail.textContent = state.detail;
+    else if (state.detail) showToast(state.detail);
     return;
   }
   if (state.connected) {
     setConnected(true);
-    setLink(state.text, state.kind);
+    setLink(linkText(), state.kind);
+    renderQueue();
     return;
   }
   setConnected(false);
-  beamClear = null;
-  renderBeamStatus();
-  setLink(state.text, state.kind);
+  if (!isLaneConnected("B")) {
+    beamClear = null;
+    renderBeamStatus();
+  }
+  setLink(isLaneConnected("B") ? linkText() : state.text, isLaneConnected("B") ? "ok" : state.kind);
+  renderQueue();
   if (state.detail) {
     ui.detail.textContent = state.detail;
   }
@@ -609,11 +870,33 @@ async function onConnect() {
   }
 }
 
+async function onConnectB() {
+  try {
+    await connectLane("B");
+  } catch (err) {
+    if (err && err.code === "NO_BLUETOOTH") {
+      setLink("このブラウザは Web Bluetooth 非対応", "bad");
+      showToast("Android の Chrome か Mac の Chrome で開いてください。");
+      return;
+    }
+    if (err && err.code === "INSECURE") {
+      setLink("安全な接続が必要", "bad");
+      showToast("file:// ではなく http://127.0.0.1 か HTTPS で開いてください。");
+    }
+  }
+}
+
 async function resetRun({ sendStop = mode === "sprint" } = {}) {
-  run = freshRun();
+  const hadSplit = splitActive() && isSplitRunning(splitSession);
+  discardSplitSession();
+  runByLane = { A: freshRun(), B: freshRun() };
   showTime(0);
   ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "スタート→ゴール待機";
-  ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
+  if (splitActive()) {
+    if (hadSplit) showToast("区間計測をキャンセルしました。履歴はそのままです。");
+  } else {
+    ui.detail.textContent = "計測をリセットしました。履歴はそのままです。";
+  }
   ui.reset.classList.remove("primary");
   syncWakeLock();
   if (isConnected() && sendStop) {
@@ -629,6 +912,21 @@ function setMode(next) {
   ui.sprint.disabled = !isConnected() || mode !== "sprint";
   renderSprintCueNote();
   resetRun({ sendStop: prevMode === "sprint" });
+  renderQueue();
+}
+
+function setGateMode(next) {
+  const normalized = normalizeGateMode(next);
+  if (normalized === gateMode) return;
+  discardSplitSession();
+  runByLane = { A: freshRun(), B: freshRun() };
+  gateMode = normalized;
+  if (ui.gateDual) ui.gateDual.classList.toggle("active", gateMode === "dual_lane");
+  if (ui.gateSplit) ui.gateSplit.classList.toggle("active", gateMode === "split_gate");
+  showTime(0);
+  ui.phase.textContent = mode === "sprint" ? "スプリント待機" : "スタート→ゴール待機";
+  showToast(gateMode === "split_gate" ? "A スタート → B ゴールの区間計測に切り替えました。" : "独立レーン計測に戻しました。");
+  renderQueue();
 }
 
 function onExportCsv() {
@@ -647,34 +945,48 @@ function onClearHistory() {
 }
 
 function onQueuePrev() {
-  if (!moveCursor(queue, -1).ok) return;
-  prepareNextRun();
+  const moved = moveCursor(queue, -1);
+  if (!moved.ok) {
+    if (moved.reason === "occupied") showToast(occupiedToast("A"));
+    return;
+  }
+  discardSplitSession();
+  prepareNextRun("A");
   renderQueue();
-  ui.detail.textContent = "順番を1つ戻しました。記録は残しています。";
+  showToast("順番を1つ戻しました。記録は残しています。");
 }
 
 function onQueueSkip() {
-  if (!moveCursor(queue, 1).ok) return;
-  prepareNextRun();
+  const moved = moveCursor(queue, 1);
+  if (!moved.ok) {
+    if (moved.reason === "occupied") showToast(occupiedToast("A"));
+    return;
+  }
+  discardSplitSession();
+  prepareNextRun("A");
   renderQueue();
-  ui.detail.textContent = currentAthlete(queue) ? "記録せずに次の選手へ進みました。" : "順番が完了しました。";
+  showToast(currentAthlete(queue) ? "記録せずに次の選手へ進みました。" : "順番が完了しました。");
 }
 
 function onQueueUndo() {
-  const result = undoLastRun(queue);
+  const result = undoLastRun(queue, "A");
   if (!result.ok) return;
   if (result.undone.run && result.undone.run.historyId) deleteHistoryItem(result.undone.run.historyId);
-  prepareNextRun();
+  discardSplitSession();
+  prepareNextRun("A");
   renderAll();
   const timeText = result.undone.run.result === "foul" ? "フライング" : formatSec(result.undone.run.elapsedMs);
   showToast(`${result.undone.athleteName}の ${timeText} を取消`);
-  ui.detail.textContent = `${result.undone.athleteName} の直前記録を取り消しました。`;
 }
 
 function onQueueReset() {
   if (!confirm("順番と取消履歴だけをリセットしますか？参加メンバーと選手の記録は残します。")) return;
   resetQueue(queue, { clearRuns: false });
-  prepareNextRun();
+  lastSeqByLane.A = null;
+  lastSeqByLane.B = null;
+  discardSplitSession();
+  prepareNextRun("A");
+  prepareNextRun("B");
   renderQueue();
   ui.detail.textContent = "順番を先頭に戻しました。参加メンバーはそのままです。";
 }
@@ -693,7 +1005,8 @@ function onMemberAll(on) {
 function onMemberApply() {
   setActiveIds(queue, draftActiveIds);
   fillAthleteSelects();
-  prepareNextRun();
+  prepareNextRun("A");
+  prepareNextRun("B");
   renderQueue();
   ui.detail.textContent = queue.athletes[0] && queue.athletes[0].id === GUEST_ID && queue.roster.length
     ? "全員OFFのため、未指定で計測します。"
@@ -701,11 +1014,13 @@ function onMemberApply() {
 }
 
 function onAthleteSelectChange() {
-  if (!jumpToAthlete(queue, ui.athleteSelect.value).ok) {
+  const jumped = jumpToAthlete(queue, ui.athleteSelect.value);
+  if (!jumped.ok) {
+    if (jumped.reason === "occupied") showToast(occupiedToast("A"));
     renderQueue();
     return;
   }
-  prepareNextRun();
+  prepareNextRun("A");
   renderQueue();
 }
 
@@ -719,11 +1034,14 @@ setNotifyListener(handleNotify);
 setConnectionListener(handleConnection);
 
 ui.connect.addEventListener("click", onConnect);
+if (ui.connectB) ui.connectB.addEventListener("click", onConnectB);
 ui.disconnect.addEventListener("click", disconnect);
+if (ui.disconnectB) ui.disconnectB.addEventListener("click", () => disconnectLane("B"));
 ui.beep.addEventListener("click", () => writeCmd("BEEP").catch((err) => log(String(err))));
 ui.sprint.addEventListener("click", async () => {
-  run = freshRun();
-  run.armed = true;
+  runByLane.A = freshRun();
+  runByLane.A.armed = true;
+  pinLaneAthlete("A");
   ui.phase.textContent = "3";
   ui.detail.textContent = "カウントダウンを開始します。";
   syncWakeLock();
@@ -735,6 +1053,8 @@ ui.csv.addEventListener("click", onExportCsv);
 ui.clearHistory.addEventListener("click", onClearHistory);
 ui.modeLap.addEventListener("click", () => setMode("lap"));
 ui.modeSprint.addEventListener("click", () => setMode("sprint"));
+if (ui.gateDual) ui.gateDual.addEventListener("click", () => setGateMode("dual_lane"));
+if (ui.gateSplit) ui.gateSplit.addEventListener("click", () => setGateMode("split_gate"));
 ui.athleteAdd.addEventListener("click", onAddAthlete);
 ui.athleteDelete.addEventListener("click", onDeleteAthlete);
 ui.athleteSelect.addEventListener("change", onAthleteSelectChange);
@@ -761,6 +1081,7 @@ renderMemberList();
 renderMuteButton();
 renderSprintCueNote();
 setConnected(false);
+renderLaneButtons();
 showTime(0);
 
 window.speedgateMockNotify = (msg) => handleNotify(msg);

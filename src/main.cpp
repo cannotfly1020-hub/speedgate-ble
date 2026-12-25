@@ -10,10 +10,22 @@
 //
 // GATT
 //   Service 7a1e0001-5b3c-4d8e-9f21-6c0a4b8d2e10
-//   TX Notify 7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10  {"t":ms,"seq":n} / {"ev":"beam","clear":bool,"t":ms}
+//   TX Notify 7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10  {"t":ms,"seq":n,"lane":"A"} / {"ev":"beam","clear":bool,"t":ms,"lane":"A"}
 //   RX Write  7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10  BEEP / PING / SPRINT / STOP
 
-static const char *kDeviceName = "SpeedGate-BLE";
+#ifndef LANE_ID
+#define LANE_ID "A"
+#endif
+
+static const char *laneId() {
+  const char *raw = LANE_ID;
+  if (raw && raw[0] != '\0' && raw[1] == '\0' && (raw[0] == 'B' || raw[0] == 'b')) return "B";
+  return "A";
+}
+
+static const char *deviceName() {
+  return laneId()[0] == 'B' ? "SpeedGate-B" : "SpeedGate-A";
+}
 static const BLEUUID kServiceUuid("7a1e0001-5b3c-4d8e-9f21-6c0a4b8d2e10");
 static const BLEUUID kTxUuid("7a1e0002-5b3c-4d8e-9f21-6c0a4b8d2e10");
 static const BLEUUID kRxUuid("7a1e0003-5b3c-4d8e-9f21-6c0a4b8d2e10");
@@ -96,24 +108,37 @@ static void serviceTone() {
   if (gToneOn && esp_timer_get_time() >= gToneEndUs) toneOff();
 }
 
+static bool withLane(const char *json, char *out, size_t outSize) {
+  if (!json || !out || outSize == 0) return false;
+  const size_t len = strlen(json);
+  if (len < 2 || json[0] != '{' || json[len - 1] != '}') return false;
+  const int written = snprintf(out, outSize, "%.*s,\"lane\":\"%s\"}", static_cast<int>(len - 1), json, laneId());
+  return written > 0 && static_cast<size_t>(written) < outSize;
+}
+
 static void notifyJson(const char *json) {
-  Serial.printf("[ble] tx %s\n", json);
+  char payload[128];
+  if (!withLane(json, payload, sizeof(payload))) {
+    Serial.printf("[ble %s] drop: payload too long\n", laneId());
+    return;
+  }
+  Serial.printf("[ble %s] tx %s\n", laneId(), payload);
   if (!gConnected) {
-    Serial.println("[ble] drop: not connected");
+    Serial.printf("[ble %s] drop: not connected\n", laneId());
     return;
   }
   if (!gSubscribed || gTx.getSubscribedCount() == 0) {
-    Serial.println("[ble] drop: TX notify is not subscribed");
+    Serial.printf("[ble %s] drop: TX notify is not subscribed\n", laneId());
     return;
   }
-  const size_t len = strlen(json);
+  const size_t len = strlen(payload);
   if (gMtu > 3 && len > static_cast<size_t>(gMtu - 3)) {
-    Serial.printf("[ble] warn: payload %u bytes exceeds MTU-3 (%u)\n", static_cast<unsigned>(len),
+    Serial.printf("[ble %s] warn: payload %u bytes exceeds MTU-3 (%u)\n", laneId(), static_cast<unsigned>(len),
                   static_cast<unsigned>(gMtu - 3));
   }
-  gTx.setValue(json);
-  const BTStatus status = gTx.notify(reinterpret_cast<const uint8_t *>(json), len);
-  if (!status) Serial.printf("[ble] notify failed: %s\n", status.toString());
+  gTx.setValue(payload);
+  const BTStatus status = gTx.notify(reinterpret_cast<const uint8_t *>(payload), len);
+  if (!status) Serial.printf("[ble %s] notify failed: %s\n", laneId(), status.toString());
 }
 
 static void notifyEvent(const char *ev, uint32_t tMs) {
@@ -359,7 +384,7 @@ static void queueCommand(const String &value) {
 }
 
 static bool startBle() {
-  BTStatus status = BLE.begin(kDeviceName);
+  BTStatus status = BLE.begin(deviceName());
   if (!status) {
     Serial.printf("[ble] begin failed: %s\n", status.toString());
     return false;
@@ -376,26 +401,26 @@ static bool startBle() {
   gServer.onConnect([](BLEServer &server, const BLEConnInfo &conn) {
     gConnected = true;
     gMtu = conn.getMTU();
-    Serial.printf("[ble] connected %s mtu=%u\n", conn.getAddress().toString().c_str(), gMtu);
+    Serial.printf("[ble %s] connected %s mtu=%u\n", laneId(), conn.getAddress().toString().c_str(), gMtu);
     (void)server;
   });
   gServer.onDisconnect([](BLEServer &server, const BLEConnInfo &conn, uint8_t reason) {
     gConnected = false;
     gSubscribed = false;
     gMtu = 23;
-    Serial.printf("[ble] disconnected %s reason=0x%02X\n", conn.getAddress().toString().c_str(), reason);
+    Serial.printf("[ble %s] disconnected %s reason=0x%02X\n", laneId(), conn.getAddress().toString().c_str(), reason);
     const BTStatus adv = server.startAdvertising();
     if (!adv) {
       Serial.printf("[ble] re-advertise failed: %s\n", adv.toString());
       const BTStatus again = BLE.startAdvertising();
       if (!again) Serial.printf("[ble] BLE.startAdvertising failed: %s\n", again.toString());
     } else {
-      Serial.println("[ble] advertising restarted");
+      Serial.printf("[ble %s] advertising restarted\n", laneId());
     }
   });
   gServer.onMtuChanged([](BLEServer &server, const BLEConnInfo &conn, uint16_t mtu) {
     gMtu = mtu;
-    Serial.printf("[ble] mtu %u\n", mtu);
+    Serial.printf("[ble %s] mtu %u\n", laneId(), mtu);
     (void)server;
     (void)conn;
   });
@@ -413,11 +438,16 @@ static bool startBle() {
     Serial.println("[ble] createCharacteristic failed");
     return false;
   }
-  gTx.setValue("{\"ev\":\"boot\"}");
+  char boot[128];
+  if (!withLane("{\"ev\":\"boot\"}", boot, sizeof(boot))) {
+    Serial.printf("[ble %s] boot payload failed\n", laneId());
+    return false;
+  }
+  gTx.setValue(boot);
   gTx.onSubscribe([](BLECharacteristic &chr, const BLEConnInfo &conn, uint16_t subValue) {
     gSubscribed = (subValue & 0x0001) != 0;
     if (gSubscribed) gNeedBeamStatus = true;
-    Serial.printf("[ble] subscribe %s value=0x%04X\n", conn.getAddress().toString().c_str(), subValue);
+    Serial.printf("[ble %s] subscribe %s value=0x%04X\n", laneId(), conn.getAddress().toString().c_str(), subValue);
     (void)chr;
   });
   gRx.onWrite([](BLECharacteristic &chr, const BLEConnInfo &conn) {
@@ -434,17 +464,17 @@ static bool startBle() {
   }
 
   BLEAdvertising adv = BLE.getAdvertising();
-  adv.setName(kDeviceName);
+  adv.setName(deviceName());
   adv.addServiceUUID(kServiceUuid);
   status = adv.start();
   if (!status) {
     Serial.printf("[ble] advertising failed: %s\n", status.toString());
     return false;
   }
-  Serial.printf("[ble] advertising as %s\n", BLE.getDeviceName().c_str());
-  Serial.printf("[ble] service %s\n", kServiceUuid.toString().c_str());
-  Serial.printf("[ble] tx notify %s\n", kTxUuid.toString().c_str());
-  Serial.printf("[ble] rx write %s\n", kRxUuid.toString().c_str());
+  Serial.printf("[ble %s] advertising as %s\n", laneId(), BLE.getDeviceName().c_str());
+  Serial.printf("[ble %s] service %s\n", laneId(), kServiceUuid.toString().c_str());
+  Serial.printf("[ble %s] tx notify %s\n", laneId(), kTxUuid.toString().c_str());
+  Serial.printf("[ble %s] rx write %s\n", laneId(), kRxUuid.toString().c_str());
   return true;
 }
 
@@ -452,7 +482,8 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println();
-  Serial.println("SpeedGate-BLE");
+  Serial.println(deviceName());
+  Serial.printf("lane %s\n", laneId());
   Serial.printf("sensor gpio=%d activeLow=%d debounce=%lu ms\n", kPinSensor, kSensorActiveLow ? 1 : 0,
                 static_cast<unsigned long>(kDebounceMs));
   Serial.println("serial: BEEP | PING | SPRINT | STOP | BEAM");

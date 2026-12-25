@@ -25,8 +25,19 @@ test: $(BUILD)/test_engine $(BUILD)/engine_cli web
 	node --check js/audio.js
 	node --check js/cue.js
 	node --check js/app.js
+	node --check js/ble.js
+	node --check js/lane-seq.js
+	node --check js/queue.js
+	node --check js/split-gate.js
 	node --check tools/preview_server.mjs
+	node --check tools/test_queue.mjs
+	node --check tools/test_split_gate.mjs
 	node tools/test_audio.mjs
+	node tools/test_ble.mjs
+	node tools/test_queue.mjs
+	node tools/test_split_gate.mjs
+	grep -q 'speedgate-ble-20261225-queue-v10' sw.js
+	grep -q 'Aスタート→Bゴール' index.html
 
 cli: $(BUILD)/engine_cli
 

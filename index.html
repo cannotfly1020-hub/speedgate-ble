@@ -65,8 +65,8 @@
     border: 1px solid var(--line);
     border-radius: 14px;
   }
-  .queue-board .now { font-size: 1.15rem; font-weight: 700; }
-  .queue-board .next, .queue-board .meta { color: var(--muted); margin-top: 4px; }
+  .queue-board .now { font-size: 1.15rem; font-weight: 700; line-height: 1.35; }
+  .queue-board .next, .queue-board .meta { color: var(--muted); margin-top: 4px; line-height: 1.35; }
   .queue-actions {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -185,10 +185,11 @@
   .row { grid-template-columns: 1fr 88px auto auto; margin-top: 8px; }
   .compact { grid-template-columns: minmax(0, 1fr) 7.5rem; }
   .modes, .filters { grid-template-columns: 1fr 1fr; }
+  .gate-modes { margin: 0 0 8px; }
   .modes { margin: 10px 0 8px; }
   .actions { grid-template-columns: 1fr 1fr; }
-  .lead { grid-template-columns: 1.3fr 1fr 1fr; margin-bottom: 10px; }
-  .tail { grid-template-columns: 1fr 1fr 1fr; margin-top: 18px; }
+  .lead { grid-template-columns: 1.2fr 1fr 1fr 1fr; margin-bottom: 10px; }
+  .tail { grid-template-columns: 1fr 1fr 1fr 1fr; margin-top: 18px; }
   details { margin-top: 8px; }
   summary {
     cursor: pointer;
@@ -274,7 +275,7 @@
     .row { grid-template-columns: 1fr 1fr; }
     .compact { grid-template-columns: minmax(0, 1fr) 6.8rem; }
     .lead { grid-template-columns: 1fr 1fr; }
-    .lead #connect { grid-column: 1 / -1; }
+    .lead #connect, .lead #connectB { grid-column: auto; }
     .tail { grid-template-columns: 1fr; }
     .queue-actions {
       grid-template-columns: repeat(3, 1fr);
@@ -349,9 +350,14 @@
     <button id="modeLap" class="active" type="button">スタート→ゴール</button>
     <button id="modeSprint" type="button">スプリント</button>
   </div>
+  <div class="modes gate-modes">
+    <button id="gateDual" class="active" type="button">独立レーン</button>
+    <button id="gateSplit" type="button">Aスタート→Bゴール</button>
+  </div>
 
   <div class="actions lead">
     <button id="connect" class="primary" type="button">BLE接続</button>
+    <button id="connectB" type="button">B接続</button>
     <button id="sprint" type="button" disabled>スプリント開始</button>
     <button id="reset" type="button">計測リセット</button>
   </div>
@@ -422,6 +428,7 @@
 
   <div class="actions tail">
     <button id="disconnect" type="button" disabled>切断</button>
+    <button id="disconnectB" type="button" disabled>B切断</button>
     <button id="beep" type="button" disabled>テスト音（BEEP）</button>
     <button id="csv" type="button">CSV出力</button>
   </div>
@@ -431,6 +438,7 @@
     この画面は Bluetooth だけでゲートと話します。スマホの 4G/5G や Mac の Wi-Fi は切りません。
     Chrome で <code>http://127.0.0.1</code> または HTTPS から開いてください。
     スタート→ゴールは 1 回目がスタート、2 回目がゴールで 1 本完了です。
+    独立レーンが既定です。Aスタート→Bゴールは明示切替時だけ有効で、区間タイムはブラウザの受信時刻差を使います。
     スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
     スタート合図は、最初に画面をタップして音声を解錠してから押します。鳴ったかどうかはボタン下の表示とトーストで確認します。
   </p>
