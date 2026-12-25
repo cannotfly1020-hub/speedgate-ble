@@ -83,6 +83,13 @@
   .queue-dock { margin: 0 0 12px; }
   .start-tools { margin: 0 0 8px; }
   #startCue, #audioMute { min-height: 56px; }
+  .cue-status, .sprint-cue-note {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 0.88rem;
+    min-height: 1.2em;
+  }
+  .sprint-cue-note { color: var(--amber); }
   .member-sheet {
     margin: 0 0 12px;
     padding: 12px;
@@ -315,8 +322,10 @@
   <div class="queue-dock">
     <div class="queue-tools start-tools">
       <button id="startCue" class="primary" type="button">スタート合図</button>
-      <button id="audioMute" type="button">音 ON</button>
+      <button id="audioMute" type="button" aria-pressed="false">音 ON</button>
     </div>
+    <p id="sprintCueNote" class="sprint-cue-note" hidden>スプリントは本体カウントダウン優先です。画面のスタート合図は補助です。</p>
+    <div id="cueStatus" class="cue-status" role="status" aria-live="polite"></div>
     <div class="queue-actions">
       <button id="queuePrev" type="button">戻る</button>
       <button id="queueUndo" type="button">直前取消</button>
@@ -423,6 +432,7 @@
     Chrome で <code>http://127.0.0.1</code> または HTTPS から開いてください。
     スタート→ゴールは 1 回目がスタート、2 回目がゴールで 1 本完了です。
     スプリントは本体が 3・2・1 と鳴らし、合図より前の通過はフライングです。
+    スタート合図は、最初に画面をタップして音声を解錠してから押します。鳴ったかどうかはボタン下の表示とトーストで確認します。
   </p>
 
   <h2>受信ログ</h2>

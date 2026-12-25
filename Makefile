@@ -21,7 +21,12 @@ test: $(BUILD)/test_engine $(BUILD)/engine_cli web
 	printf 'state 0\n' | $(BUILD)/engine_cli | grep -q '"phase":"idle"'
 	grep -q 'BLE接続' index.html
 	grep -q 'CSV出力' index.html
+	grep -q 'スタート合図' index.html
+	node --check js/audio.js
+	node --check js/cue.js
+	node --check js/app.js
 	node --check tools/preview_server.mjs
+	node tools/test_audio.mjs
 
 cli: $(BUILD)/engine_cli
 

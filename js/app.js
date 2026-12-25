@@ -46,6 +46,11 @@ import {
   toggleMuted,
   unlockAudio,
 } from "./audio.js";
+import {
+  START_CUE_GUARD_MS,
+  cueStatusMessage,
+  isStartCueGuarded,
+} from "./cue.js";
 
 const ui = {
   link: document.getElementById("link"),
@@ -91,6 +96,8 @@ const ui = {
   memberApply: document.getElementById("memberApply"),
   startCue: document.getElementById("startCue"),
   audioMute: document.getElementById("audioMute"),
+  cueStatus: document.getElementById("cueStatus"),
+  sprintCueNote: document.getElementById("sprintCueNote"),
   toast: document.getElementById("toast"),
 };
 
@@ -103,7 +110,6 @@ let queue = createQueue();
 let toastTimer = 0;
 let draftActiveIds = queue.activeIds.slice();
 let lastStartCueAt = 0;
-const START_CUE_GUARD_MS = 800;
 
 function freshRun() {
   return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
@@ -215,16 +221,42 @@ function cueFeedback() {
 }
 
 function renderMuteButton() {
-  ui.audioMute.textContent = isMuted() ? "音 OFF" : "音 ON";
+  const muted = isMuted();
+  ui.audioMute.textContent = muted ? "音 OFF" : "音 ON";
+  ui.audioMute.setAttribute("aria-pressed", muted ? "true" : "false");
+}
+
+function renderSprintCueNote() {
+  const sprint = mode === "sprint";
+  ui.sprintCueNote.hidden = !sprint;
+  ui.startCue.title = sprint ? "本体カウントダウン優先。画面のスタート合図は補助です。" : "スタート合図";
+}
+
+function reportCueStatus(text) {
+  ui.cueStatus.textContent = text;
+  showToast(text);
 }
 
 async function onStartCue() {
   const now = Date.now();
-  if (now - lastStartCueAt < START_CUE_GUARD_MS) return;
+  if (isStartCueGuarded(now, lastStartCueAt, START_CUE_GUARD_MS)) return;
   lastStartCueAt = now;
-  await unlockAudio();
-  const played = await playStartCue();
-  ui.detail.textContent = played ? "スタート合図を鳴らしました。" : "音声はオフです。";
+  const result = await playStartCue();
+  const text = cueStatusMessage(result, "start");
+  reportCueStatus(text);
+  if (!result.ok) log(result.reason === "muted" ? "start cue muted" : `start cue failed: ${result.reason}`);
+}
+
+async function announceGoalCue() {
+  const result = await playGoalCue();
+  if (result.ok) {
+    ui.cueStatus.textContent = cueStatusMessage(result, "goal");
+    return;
+  }
+  const text = cueStatusMessage(result, "goal");
+  log(result.reason === "muted" ? "goal cue muted" : `goal cue failed: ${result.reason}`);
+  if (result.reason !== "muted") reportCueStatus(text);
+  else ui.cueStatus.textContent = text;
 }
 
 function onToggleMute() {
@@ -453,7 +485,7 @@ function onLapBeam(t, seq) {
     ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。NEXT: ${nextName}`;
     log(`lap finish ${split} ms`);
     cueFeedback();
-    playGoalCue();
+    announceGoalCue();
     prepareNextRun();
     ui.phase.textContent = queued.complete ? "完了" : "スタート→ゴール待機";
     return;
@@ -480,7 +512,7 @@ function onSprintBeam(t, seq) {
   ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})。NEXT: ${nextName}`;
   log(`sprint ${elapsed} ms`);
   cueFeedback();
-  playGoalCue();
+  announceGoalCue();
   prepareNextRun();
   ui.phase.textContent = queued.complete ? "完了" : "スプリント待機";
 }
@@ -595,6 +627,7 @@ function setMode(next) {
   ui.modeLap.classList.toggle("active", mode === "lap");
   ui.modeSprint.classList.toggle("active", mode === "sprint");
   ui.sprint.disabled = !isConnected() || mode !== "sprint";
+  renderSprintCueNote();
   resetRun({ sendStop: prevMode === "sprint" });
 }
 
@@ -726,6 +759,7 @@ fillAthleteSelects();
 renderAll();
 renderMemberList();
 renderMuteButton();
+renderSprintCueNote();
 setConnected(false);
 showTime(0);
 

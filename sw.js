@@ -1,4 +1,4 @@
-const CACHE = "speedgate-ble-20261225-queue-v4";
+const CACHE = "speedgate-ble-20261225-queue-v5";
 const ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const ASSETS = [
   "./js/chart.js",
   "./js/queue.js",
   "./js/audio.js",
+  "./js/cue.js",
   "./js/app.js",
 ];
 
