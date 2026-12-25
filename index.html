@@ -80,6 +80,9 @@
     gap: 8px;
     margin: 0 0 12px;
   }
+  .queue-dock { margin: 0 0 12px; }
+  .start-tools { margin: 0 0 8px; }
+  #startCue, #audioMute { min-height: 56px; }
   .member-sheet {
     margin: 0 0 12px;
     padding: 12px;
@@ -268,6 +271,8 @@
     .tail { grid-template-columns: 1fr; }
     .queue-actions {
       grid-template-columns: repeat(3, 1fr);
+    }
+    .queue-dock {
       position: sticky;
       bottom: 0;
       z-index: 10;
@@ -307,10 +312,16 @@
     <div class="meta" id="queueMeta">直前 —　ベスト —</div>
   </section>
 
-  <div class="queue-actions">
-    <button id="queuePrev" type="button">戻る</button>
-    <button id="queueUndo" type="button">直前取消</button>
-    <button id="queueSkip" type="button">スキップ</button>
+  <div class="queue-dock">
+    <div class="queue-tools start-tools">
+      <button id="startCue" class="primary" type="button">スタート合図</button>
+      <button id="audioMute" type="button">音 ON</button>
+    </div>
+    <div class="queue-actions">
+      <button id="queuePrev" type="button">戻る</button>
+      <button id="queueUndo" type="button">直前取消</button>
+      <button id="queueSkip" type="button">スキップ</button>
+    </div>
   </div>
   <div class="queue-tools">
     <button id="memberOpen" type="button">参加メンバー</button>

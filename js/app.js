@@ -39,6 +39,13 @@ import {
   shouldIgnoreBeamEvent,
   undoLastRun,
 } from "./queue.js";
+import {
+  isMuted,
+  playGoalCue,
+  playStartCue,
+  toggleMuted,
+  unlockAudio,
+} from "./audio.js";
 
 const ui = {
   link: document.getElementById("link"),
@@ -82,6 +89,8 @@ const ui = {
   memberAllOn: document.getElementById("memberAllOn"),
   memberAllOff: document.getElementById("memberAllOff"),
   memberApply: document.getElementById("memberApply"),
+  startCue: document.getElementById("startCue"),
+  audioMute: document.getElementById("audioMute"),
   toast: document.getElementById("toast"),
 };
 
@@ -93,6 +102,8 @@ let wakeLock = null;
 let queue = createQueue();
 let toastTimer = 0;
 let draftActiveIds = queue.activeIds.slice();
+let lastStartCueAt = 0;
+const START_CUE_GUARD_MS = 800;
 
 function freshRun() {
   return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
@@ -201,6 +212,25 @@ function showToast(text) {
 
 function cueFeedback() {
   if (navigator.vibrate) navigator.vibrate(40);
+}
+
+function renderMuteButton() {
+  ui.audioMute.textContent = isMuted() ? "音 OFF" : "音 ON";
+}
+
+async function onStartCue() {
+  const now = Date.now();
+  if (now - lastStartCueAt < START_CUE_GUARD_MS) return;
+  lastStartCueAt = now;
+  await unlockAudio();
+  const played = await playStartCue();
+  ui.detail.textContent = played ? "スタート合図を鳴らしました。" : "音声はオフです。";
+}
+
+function onToggleMute() {
+  toggleMuted();
+  renderMuteButton();
+  unlockAudio();
 }
 
 function renderQueue() {
@@ -423,6 +453,7 @@ function onLapBeam(t, seq) {
     ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。NEXT: ${nextName}`;
     log(`lap finish ${split} ms`);
     cueFeedback();
+    playGoalCue();
     prepareNextRun();
     ui.phase.textContent = queued.complete ? "完了" : "スタート→ゴール待機";
     return;
@@ -449,6 +480,7 @@ function onSprintBeam(t, seq) {
   ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})。NEXT: ${nextName}`;
   log(`sprint ${elapsed} ms`);
   cueFeedback();
+  playGoalCue();
   prepareNextRun();
   ui.phase.textContent = queued.complete ? "完了" : "スプリント待機";
 }
@@ -683,6 +715,9 @@ ui.memberOpen.addEventListener("click", onMemberOpen);
 ui.memberAllOn.addEventListener("click", () => onMemberAll(true));
 ui.memberAllOff.addEventListener("click", () => onMemberAll(false));
 ui.memberApply.addEventListener("click", onMemberApply);
+ui.startCue.addEventListener("click", () => { onStartCue(); });
+ui.audioMute.addEventListener("click", onToggleMute);
+document.addEventListener("pointerdown", () => { unlockAudio(); }, { once: true });
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -690,6 +725,7 @@ if ("serviceWorker" in navigator) {
 fillAthleteSelects();
 renderAll();
 renderMemberList();
+renderMuteButton();
 setConnected(false);
 showTime(0);
 
