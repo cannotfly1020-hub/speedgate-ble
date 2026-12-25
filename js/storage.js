@@ -7,7 +7,12 @@ export const GUEST_NAME = "未指定";
 export function loadAthletes() {
   try {
     const rows = JSON.parse(localStorage.getItem(ATHLETE_STORE) || "[]");
-    return Array.isArray(rows) ? rows.filter((row) => row && row.id && row.name) : [];
+    return Array.isArray(rows) ? rows.filter((row) => row && row.id && row.name).map((row) => ({
+      ...row,
+      bib: String(row.bib || row.number || "").trim(),
+      number: String(row.number || row.bib || "").trim(),
+      runs: Array.isArray(row.runs) ? row.runs : [],
+    })) : [];
   } catch {
     return [];
   }
@@ -31,10 +36,13 @@ export function addAthlete(name, bib) {
   const trimmed = String(name || "").trim();
   if (!trimmed) return { ok: false, reason: "empty" };
   const athletes = loadAthletes();
+  const number = String(bib || "").trim();
   const athlete = {
     id: "a" + Date.now().toString(36),
     name: trimmed,
-    bib: String(bib || "").trim(),
+    bib: number,
+    number,
+    runs: [],
   };
   athletes.push(athlete);
   saveAthletes(athletes);
@@ -127,7 +135,7 @@ export function appendHistory(entry) {
     laps: entry.laps || [],
   });
   saveHistory(rows);
-  return rows;
+  return rows[0];
 }
 
 export function deleteHistoryItem(id) {

@@ -58,6 +58,40 @@
     margin-top: 6px;
   }
   .clock .sub { margin-top: 8px; color: var(--amber); min-height: 1.3em; }
+  .queue-board {
+    margin: 10px 0 8px;
+    padding: 12px;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .queue-board .now { font-size: 1.15rem; font-weight: 700; }
+  .queue-board .next, .queue-board .meta { color: var(--muted); margin-top: 4px; }
+  .queue-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .queue-actions button { min-height: 56px; }
+  #toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: #222b20;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 10px 14px;
+    min-width: min(280px, calc(100vw - 32px));
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 20;
+  }
+  #toast.show { opacity: 1; }
   .panel {
     margin: 12px 0;
     padding: 12px;
@@ -161,6 +195,7 @@
     .lead { grid-template-columns: 1fr 1fr; }
     .lead #connect { grid-column: 1 / -1; }
     .tail { grid-template-columns: 1fr; }
+    .queue-actions { grid-template-columns: 1fr; }
   }
   @media (max-width: 360px) {
     .compact { grid-template-columns: 1fr; }
@@ -185,6 +220,12 @@
     <div class="sub" id="detail">BLE 接続後、ゲート通過のタイムスタンプ差分を表示します。</div>
   </section>
 
+  <section class="queue-board" aria-live="polite">
+    <div class="now" id="queueNow">NOW: 未指定（1本目）</div>
+    <div class="next" id="queueNext">NEXT: —</div>
+    <div class="meta" id="queueMeta">直前 —　ベスト —</div>
+  </section>
+
   <div class="modes">
     <button id="modeLap" class="active" type="button">スタート→ゴール</button>
     <button id="modeSprint" type="button">スプリント</button>
@@ -199,7 +240,7 @@
   <section class="panel">
     <div class="compact">
       <div>
-        <label for="athleteSelect">対象選手</label>
+        <label for="athleteSelect">順番の選手</label>
         <select id="athleteSelect"></select>
       </div>
       <div>
@@ -247,11 +288,21 @@
   <p class="chart-note" id="chartNote"></p>
   <ol id="history" class="history"></ol>
 
+  <div class="queue-actions">
+    <button id="queuePrev" type="button">戻る</button>
+    <button id="queueUndo" type="button">直前取消</button>
+    <button id="queueSkip" type="button">スキップ</button>
+  </div>
+  <div class="actions">
+    <button id="queueReset" type="button">順番リセット</button>
+  </div>
+
   <div class="actions tail">
     <button id="disconnect" type="button" disabled>切断</button>
     <button id="beep" type="button" disabled>テスト音（BEEP）</button>
     <button id="csv" type="button">CSV出力</button>
   </div>
+  <div id="toast" role="status"></div>
 
   <p class="hint">
     この画面は Bluetooth だけでゲートと話します。スマホの 4G/5G や Mac の Wi-Fi は切りません。

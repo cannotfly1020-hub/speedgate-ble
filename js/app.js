@@ -23,6 +23,21 @@ import {
   loadAthletes,
   selectedAthlete,
 } from "./storage.js";
+import {
+  athleteBestMs,
+  athleteLastRun,
+  createQueue,
+  currentAthlete,
+  jumpToAthlete,
+  moveCursor,
+  nextAthlete,
+  recordQueueRun,
+  refreshQueueAthletes,
+  rememberBeamEvent,
+  resetQueue,
+  shouldIgnoreBeamEvent,
+  undoLastRun,
+} from "./queue.js";
 
 const ui = {
   link: document.getElementById("link"),
@@ -52,6 +67,14 @@ const ui = {
   stats: document.getElementById("stats"),
   chart: document.getElementById("trendChart"),
   chartNote: document.getElementById("chartNote"),
+  queueNow: document.getElementById("queueNow"),
+  queueNext: document.getElementById("queueNext"),
+  queueMeta: document.getElementById("queueMeta"),
+  queuePrev: document.getElementById("queuePrev"),
+  queueUndo: document.getElementById("queueUndo"),
+  queueSkip: document.getElementById("queueSkip"),
+  queueReset: document.getElementById("queueReset"),
+  toast: document.getElementById("toast"),
 };
 
 let mode = "lap";
@@ -59,6 +82,8 @@ let run = freshRun();
 let bleConnected = false;
 let beamClear = null;
 let wakeLock = null;
+let queue = createQueue();
+let toastTimer = 0;
 
 function freshRun() {
   return { mode, startT: null, lastT: null, goT: null, laps: [], armed: false, done: false, foul: false };
@@ -158,6 +183,41 @@ function currentDistance() {
   return Number.isFinite(value) ? value : null;
 }
 
+function showToast(text) {
+  ui.toast.textContent = text;
+  ui.toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ui.toast.classList.remove("show"), 2200);
+}
+
+function cueFeedback() {
+  if (navigator.vibrate) navigator.vibrate(40);
+}
+
+function renderQueue() {
+  const athlete = currentAthlete(queue);
+  const upcoming = nextAthlete(queue);
+  if (!athlete) {
+    ui.queueNow.textContent = "NOW: 完了";
+    ui.queueNext.textContent = "NEXT: —";
+  } else {
+    const runNo = (athlete.runs ? athlete.runs.length : 0) + 1;
+    const number = athlete.number || athlete.bib;
+    ui.queueNow.textContent = `NOW: ${athlete.name}${number ? " #" + number : ""}（${runNo}本目）`;
+    ui.queueNext.textContent = upcoming ? `NEXT: ${upcoming.name}` : "NEXT: —";
+  }
+  const focus = athlete || queue.athletes[Math.max(0, queue.cursor - 1)] || queue.athletes[0];
+  const last = athleteLastRun(focus);
+  const best = athleteBestMs(focus);
+  const lastText = !last ? "—" : last.result === "foul" ? "F" : formatSec(last.elapsedMs);
+  const bestText = best == null ? "—" : formatSec(best);
+  ui.queueMeta.textContent = `直前 ${lastText}　ベスト ${bestText}`;
+  ui.queuePrev.disabled = queue.cursor <= 0;
+  ui.queueUndo.disabled = queue.undoStack.length === 0;
+  ui.queueSkip.disabled = queue.cursor >= queue.athletes.length;
+  if (athlete && ui.athleteSelect.value !== athlete.id) ui.athleteSelect.value = athlete.id;
+}
+
 function fillAthleteSelects() {
   const athletes = loadAthletes();
   const current = ui.athleteSelect.value || GUEST_ID;
@@ -197,7 +257,10 @@ function onAddAthlete() {
   ui.athleteName.value = "";
   ui.athleteBib.value = "";
   fillAthleteSelects();
+  refreshQueueAthletes(queue);
   ui.athleteSelect.value = result.athlete.id;
+  jumpToAthlete(queue, result.athlete.id);
+  renderQueue();
   ui.detail.textContent = `${athleteLabel(result.athlete)} を追加しました。`;
 }
 
@@ -208,6 +271,7 @@ function onDeleteAthlete() {
     return;
   }
   fillAthleteSelects();
+  refreshQueueAthletes(queue);
   ui.athleteSelect.value = GUEST_ID;
   renderAll();
   ui.detail.textContent = "選手を削除しました。過去の記録はそのまま残ります。";
@@ -249,11 +313,12 @@ function renderAll() {
   renderStats(rows);
   renderChart(ui.chart, ui.chartNote, rows);
   renderHistory(rows);
+  renderQueue();
 }
 
-function pushHistory(result, elapsedMs, laps) {
-  const athlete = selectedAthlete(ui.athleteSelect.value);
-  appendHistory({
+function pushHistory(result, elapsedMs, laps, seq) {
+  const athlete = currentAthlete(queue) || selectedAthlete(ui.athleteSelect.value);
+  const saved = appendHistory({
     athleteId: athlete.id,
     athleteName: athlete.name,
     mode,
@@ -262,7 +327,22 @@ function pushHistory(result, elapsedMs, laps) {
     elapsedMs,
     laps: laps || [],
   });
+  const queued = recordQueueRun(queue, {
+    result,
+    elapsedMs,
+    mode,
+    distanceM: currentDistance(),
+    historyId: saved && saved.id,
+    seq,
+  });
   renderAll();
+  return queued;
+}
+
+function prepareNextRun() {
+  run = freshRun();
+  ui.reset.classList.remove("primary");
+  syncWakeLock();
 }
 
 function markFoul() {
@@ -270,15 +350,20 @@ function markFoul() {
   run.foul = true;
   run.done = true;
   ui.phase.textContent = "フライング";
-  ui.detail.textContent = "合図の前にビームが切れました。";
+  ui.detail.textContent = "合図の前にビームが切れました。スキップか再計測できます。";
   showTime(0);
   pushHistory("foul", 0, []);
   log("sprint foul");
   ui.reset.classList.add("primary");
+  cueFeedback();
   syncWakeLock();
 }
 
-function onLapBeam(t) {
+function onLapBeam(t, seq) {
+  if (!currentAthlete(queue)) {
+    ui.detail.textContent = "順番は完了しています。戻るか順番リセットしてください。";
+    return;
+  }
   if (run.startT == null) {
     run.startT = t;
     run.lastT = t;
@@ -294,17 +379,24 @@ function onLapBeam(t) {
     run.laps.push(split);
     showTime(split);
     ui.phase.textContent = "ゴール";
-    ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。次を測るには計測リセットを押してください。`;
-    pushHistory("finish", split, run.laps.slice());
+    const queued = pushHistory("finish", split, run.laps.slice(), seq);
+    const nextName = queued.complete ? "完了" : (currentAthlete(queue) && currentAthlete(queue).name) || "—";
+    ui.detail.textContent = `ゴール ${formatSec(split)} (${formatMs(split)})。NEXT: ${nextName}`;
     log(`lap finish ${split} ms`);
-    ui.reset.classList.add("primary");
+    cueFeedback();
+    prepareNextRun();
+    ui.phase.textContent = queued.complete ? "完了" : "スタート→ゴール待機";
     return;
   }
   ui.detail.textContent = "計測済みです。次を測るには計測リセットを押してください。";
 }
 
-function onSprintBeam(t) {
+function onSprintBeam(t, seq) {
   if (!run.armed || run.foul || run.done) return;
+  if (!currentAthlete(queue)) {
+    ui.detail.textContent = "順番は完了しています。戻るか順番リセットしてください。";
+    return;
+  }
   if (run.goT == null) {
     markFoul();
     return;
@@ -313,11 +405,13 @@ function onSprintBeam(t) {
   run.done = true;
   showTime(elapsed);
   ui.phase.textContent = "ゴール";
-  ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})`;
-  pushHistory("finish", elapsed, []);
+  const queued = pushHistory("finish", elapsed, [], seq);
+  const nextName = queued.complete ? "完了" : (currentAthlete(queue) && currentAthlete(queue).name) || "—";
+  ui.detail.textContent = `スプリント ${formatSec(elapsed)} (${formatMs(elapsed)})。NEXT: ${nextName}`;
   log(`sprint ${elapsed} ms`);
-  ui.reset.classList.add("primary");
-  syncWakeLock();
+  cueFeedback();
+  prepareNextRun();
+  ui.phase.textContent = queued.complete ? "完了" : "スプリント待機";
 }
 
 function handleNotify(msg) {
@@ -365,8 +459,15 @@ function handleNotify(msg) {
     return;
   }
   if (typeof msg.t === "number" && typeof msg.seq === "number") {
-    if (mode === "sprint") onSprintBeam(msg.t);
-    else onLapBeam(msg.t);
+    const recordable = mode === "sprint" ? Boolean(run.armed && !run.foul && !run.done) : run.startT != null && !run.done;
+    const gate = shouldIgnoreBeamEvent(queue, msg.seq, { recordable });
+    if (gate.ignore) {
+      log(`ignore beam seq=${msg.seq} (${gate.reason})`);
+      return;
+    }
+    rememberBeamEvent(queue, msg.seq, { recordable });
+    if (mode === "sprint") onSprintBeam(msg.t, msg.seq);
+    else onLapBeam(msg.t, msg.seq);
   }
 }
 
@@ -441,6 +542,48 @@ function onClearHistory() {
   ui.detail.textContent = "履歴をすべて消去しました。";
 }
 
+function onQueuePrev() {
+  if (!moveCursor(queue, -1).ok) return;
+  prepareNextRun();
+  renderQueue();
+  ui.detail.textContent = "順番を1つ戻しました。記録は残しています。";
+}
+
+function onQueueSkip() {
+  if (!moveCursor(queue, 1).ok) return;
+  prepareNextRun();
+  renderQueue();
+  ui.detail.textContent = currentAthlete(queue) ? "記録せずに次の選手へ進みました。" : "順番が完了しました。";
+}
+
+function onQueueUndo() {
+  const result = undoLastRun(queue);
+  if (!result.ok) return;
+  if (result.undone.run && result.undone.run.historyId) deleteHistoryItem(result.undone.run.historyId);
+  prepareNextRun();
+  renderAll();
+  const timeText = result.undone.run.result === "foul" ? "フライング" : formatSec(result.undone.run.elapsedMs);
+  showToast(`${result.undone.athleteName}の ${timeText} を取消`);
+  ui.detail.textContent = `${result.undone.athleteName} の直前記録を取り消しました。`;
+}
+
+function onQueueReset() {
+  if (!confirm("順番と取消履歴をリセットしますか？選手の記録は残します。")) return;
+  resetQueue(queue, { clearRuns: false });
+  prepareNextRun();
+  renderQueue();
+  ui.detail.textContent = "順番を先頭に戻しました。";
+}
+
+function onAthleteSelectChange() {
+  if (!jumpToAthlete(queue, ui.athleteSelect.value).ok) {
+    renderQueue();
+    return;
+  }
+  prepareNextRun();
+  renderQueue();
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") releaseWakeLock();
   else syncWakeLock();
@@ -469,8 +612,13 @@ ui.modeLap.addEventListener("click", () => setMode("lap"));
 ui.modeSprint.addEventListener("click", () => setMode("sprint"));
 ui.athleteAdd.addEventListener("click", onAddAthlete);
 ui.athleteDelete.addEventListener("click", onDeleteAthlete);
+ui.athleteSelect.addEventListener("change", onAthleteSelectChange);
 ui.filterAthlete.addEventListener("change", renderAll);
 ui.filterMode.addEventListener("change", renderAll);
+ui.queuePrev.addEventListener("click", onQueuePrev);
+ui.queueUndo.addEventListener("click", onQueueUndo);
+ui.queueSkip.addEventListener("click", onQueueSkip);
+ui.queueReset.addEventListener("click", onQueueReset);
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -479,3 +627,5 @@ fillAthleteSelects();
 renderAll();
 setConnected(false);
 showTime(0);
+
+window.speedgateMockNotify = (msg) => handleNotify(msg);
