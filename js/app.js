@@ -139,6 +139,10 @@ const ui = {
 
 let mode = "lap";
 let gateMode = "dual_lane";
+let laneUi = {
+  A: { connecting: false, lost: false },
+  B: { connecting: false, lost: false },
+};
 let splitSession = createSplitSession();
 let splitTimer = 0;
 let runByLane = { A: freshRun(), B: freshRun() };
@@ -200,6 +204,14 @@ function renderBeamStatus() {
   ui.beamStatus.className = "beam bad";
 }
 
+function applyConnectState(button, lane, connected) {
+  if (!button) return;
+  const uiState = laneUi[lane] || { connecting: false, lost: false };
+  button.classList.toggle("is-connecting", Boolean(uiState.connecting) && !connected);
+  button.classList.toggle("is-connected", Boolean(connected));
+  button.classList.toggle("is-lost", Boolean(uiState.lost) && !connected && !uiState.connecting);
+}
+
 function renderLaneButtons() {
   const aOn = isConnected();
   const bOn = isLaneConnected("B");
@@ -209,6 +221,8 @@ function renderLaneButtons() {
   if (ui.disconnectB) ui.disconnectB.disabled = !bOn;
   ui.beep.disabled = !aOn;
   ui.sprint.disabled = !aOn || mode !== "sprint";
+  applyConnectState(ui.connect, "A", aOn);
+  applyConnectState(ui.connectB, "B", bOn);
 }
 
 function linkText() {
@@ -825,9 +839,15 @@ function handleNotify(msg) {
 function handleConnection(state) {
   const lane = normalizeLane(state.lane, "A");
   if (state.phase === "selecting") {
+    laneUi[lane].connecting = true;
+    laneUi[lane].lost = false;
+    renderLaneButtons();
     setLink(lane === "B" ? "B 選択中" : state.text);
     return;
   }
+  laneUi[lane].connecting = false;
+  if (state.connected) laneUi[lane].lost = false;
+  else laneUi[lane].lost = state.phase === "disconnected";
   if (lane === "B") {
     setConnected(isConnected());
     setLink(state.connected ? linkText() : (isConnected() || isLaneConnected("B") ? linkText() : state.text), state.connected ? "ok" : state.kind);

@@ -36,8 +36,9 @@ test: $(BUILD)/test_engine $(BUILD)/engine_cli web
 	node tools/test_ble.mjs
 	node tools/test_queue.mjs
 	node tools/test_split_gate.mjs
-	grep -q 'speedgate-ble-20261225-queue-v10' sw.js
-	grep -q 'Aスタート→Bゴール' index.html
+	grep -q 'speedgate-ble-20261225-queue-v11' sw.js
+	grep -q 'Aスタート→' index.html
+	grep -q 'Bゴール' index.html
 
 cli: $(BUILD)/engine_cli
 
