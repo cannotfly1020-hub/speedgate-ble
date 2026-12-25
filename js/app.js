@@ -66,6 +66,7 @@ const ui = {
   filterAthlete: document.getElementById("filterAthlete"),
   filterMode: document.getElementById("filterMode"),
   stats: document.getElementById("stats"),
+  historyCount: document.getElementById("historyCount"),
   chart: document.getElementById("trendChart"),
   chartNote: document.getElementById("chartNote"),
   queueNow: document.getElementById("queueNow"),
@@ -316,6 +317,7 @@ function onDeleteAthlete() {
 
 function renderStats(rows) {
   const stats = computeStats(rows);
+  if (ui.historyCount) ui.historyCount.textContent = `件数 ${rows.length}`;
   if (stats.empty) {
     ui.stats.innerHTML = "ベスト — 平均 — 件数 0";
     return;

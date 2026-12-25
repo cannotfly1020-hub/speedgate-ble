@@ -102,6 +102,49 @@
     max-height: 280px;
     overflow: auto;
   }
+  .history-panel > summary {
+    list-style: none;
+    min-height: 48px;
+    padding: 10px 14px;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    color: var(--ink);
+    background: var(--raise);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.28);
+  }
+  .history-panel > summary::-webkit-details-marker { display: none; }
+  .history-panel > summary:active {
+    transform: translateY(1px);
+    box-shadow: 0 0 0 rgba(0, 0, 0, 0.28);
+  }
+  .history-summary-title {
+    flex: 1 1 8.5rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .history-summary-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex: 0 1 auto;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 0.86rem;
+    font-weight: 700;
+  }
+  .history-panel > summary .when-open { display: none; }
+  .history-panel[open] > summary {
+    color: var(--lime-ink);
+    background: var(--lime);
+    border-color: var(--lime);
+  }
+  .history-panel[open] > summary .history-summary-meta { color: var(--lime-ink); }
+  .history-panel[open] > summary .when-closed { display: none; }
+  .history-panel[open] > summary .when-open { display: inline; }
   #toast {
     position: fixed;
     left: 50%;
@@ -232,6 +275,8 @@
       background: var(--bg);
     }
     .queue-tools { grid-template-columns: 1fr 1fr; }
+    .history-panel > summary { align-items: flex-start; }
+    .history-summary-meta { width: 100%; margin-left: 0; justify-content: space-between; }
   }
   @media (max-width: 360px) {
     .compact { grid-template-columns: 1fr; }
@@ -320,7 +365,16 @@
   </section>
 
   <details class="history-panel">
-    <summary>履歴と推移</summary>
+    <summary>
+      <span class="history-summary-title">履歴と推移</span>
+      <span class="history-summary-meta">
+        <span id="historyCount">件数 0</span>
+        <span class="history-toggle" aria-hidden="true">
+          <span class="when-closed">開く ▾</span>
+          <span class="when-open">閉じる ▴</span>
+        </span>
+      </span>
+    </summary>
     <div class="history-scroll">
       <div class="filters">
         <div>
